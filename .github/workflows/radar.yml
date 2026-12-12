@@ -1,0 +1,23 @@
+name: Sniper Radar 8x
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install packages
+        run: pip install --quiet requests numpy pandas yfinance
+      - name: Run Sniper Radar
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          FORCE_REPORT: ${{ github.event_name == 'workflow_dispatch' }}
+        run: python radar.py

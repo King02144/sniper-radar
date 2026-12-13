@@ -1,9 +1,13 @@
 name: Sniper Radar 8x
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
+    inputs:
+      force_report:
+        description: "Send 8x status table (Test)"
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   scan:
@@ -19,5 +23,5 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
-          FORCE_REPORT: ${{ github.event_name == 'workflow_dispatch' }}
+          FORCE_REPORT: ${{ inputs.force_report || false }}
         run: python radar.py

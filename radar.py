@@ -11,7 +11,8 @@ FORCE_REPORT = os.environ.get("FORCE_REPORT", "false").lower() == "true"
 
 ALERT_READY = True
 ALERT_WARN = True
-USE_KZ_FX = True
+USE_SESSION_LOCK = True   # فقط ۱۱:۰۰ تا ۲۲:۰۰ ایران (لندن + نیویورک)
+BLOCK_WEEKEND = True      # سکوت کامل شنبه و یکشنبه (قانون SGB)
 
 ASSETS = [
     {"name": "XAUUSD",  "type": "fx",     "yf": "GC=F"},
@@ -93,9 +94,16 @@ def calc_atr(df: pd.DataFrame, length: int = 14) -> pd.Series:
     return tr.ewm(alpha=1 / length, adjust=False).mean()
 
 
-def in_killzone(ts: pd.Timestamp) -> bool:
-    mins = ts.hour * 60 + ts.minute
-    return (7 * 60 <= mins < 10 * 60 + 30) or (12 * 60 <= mins < 16 * 60)
+def get_session_status(close_ts: pd.Timestamp):
+    if BLOCK_WEEKEND and close_ts.weekday() >= 5:
+        return False, "🚫 WKND"
+    if not USE_SESSION_LOCK:
+        return True, ""
+    mins = close_ts.hour * 60 + close_ts.minute
+    # 07:30 تا 18:30 UTC معادل 11:00 تا 22:00 به وقت زمستانی ایران
+    if 7 * 60 + 30 <= mins <= 18 * 60 + 30:
+        return True, ""
+    return False, "🌙 OFF-HRS"
 
 
 def get_4h_zones(df4h: pd.DataFrame):
@@ -157,6 +165,12 @@ def analyze_asset(asset: dict):
     last_ts = df.index[-1]
     if (datetime.now(timezone.utc) - last_ts).total_seconds() > 3600:
         return {"name": asset["name"], "bias": bias_txt, "status": "💤 CLOSED", "alert": ""}
+
+    # قفل سشن و آخر هفته
+    close_ts = last_ts + pd.Timedelta(minutes=15)
+    session_ok, off_label = get_session_status(close_ts)
+    if not session_ok:
+        return {"name": asset["name"], "bias": bias_txt, "status": off_label, "alert": ""}
 
     zones_4h = get_4h_zones(df4h)
     dem_zones = [z for z in zones_4h if not z[0]]
@@ -243,12 +257,25 @@ def analyze_asset(asset: dict):
     rk_s = s_s - e_s
     sl_ok_s = (0.25 * atr[i]) < rk_s <= (3.5 * atr[i])
 
-    kz_ok = True if (asset["type"] == "crypto" or not USE_KZ_FX) else in_killzone(last_ts)
-
-    ready_long = kz_ok and aligned_bull and bull_ctx_ok and bull_struct_ok and bull_fvg and sl_ok_l
-    ready_short = kz_ok and aligned_bear and bear_ctx_ok and bear_struct_ok and bear_fvg and sl_ok_s
+    # قفل مکان (Premium / Discount): خرید فقط در نیمه پایینی، فروش فقط در نیمه بالایی
+    lo_win = float(np.min(lows[max(0, i - 95): i + 1]))
+    hi_win = float(np.max(highs[max(0, i - 95): i + 1]))
+    rng_hi = max(x for x in [hi_win, pdh, asia_h] if not np.isnan(x))
+    rng_lo = min(x for x in [lo_win, pdl, asia_l] if not np.isnan(x))
+    rng_span = max(rng_hi - rng_lo, 1e-9)
+    rng_mid = (rng_hi + rng_lo) / 2.0
 
     price_now = float(closes[i])
+    pos_l = int(round(((e_l - rng_lo) / rng_span) * 100))
+    pos_s = int(round(((e_s - rng_lo) / rng_span) * 100))
+    pos_now = (price_now - rng_lo) / rng_span
+
+    loc_ok_l = (e_l <= rng_mid) and ((rng_hi - e_l) >= 0.8 * atr[i])
+    loc_ok_s = (e_s >= rng_mid) and ((e_s - rng_lo) >= 0.8 * atr[i])
+
+    ready_long = aligned_bull and bull_ctx_ok and bull_struct_ok and bull_fvg and sl_ok_l and loc_ok_l
+    ready_short = aligned_bear and bear_ctx_ok and bear_struct_ok and bear_fvg and sl_ok_s and loc_ok_s
+
     status = "💤 WAIT"
     alert = ""
 
@@ -259,7 +286,8 @@ def analyze_asset(asset: dict):
             alert = (
                 f"🔥 READY LONG | {asset['name']}\n"
                 f"• ENT: {fmt_price(e_l)} | SL: {fmt_price(s_l)}\n"
-                f"• TP1: {fmt_price(tp1)} | TP2: {fmt_price(tp2)}"
+                f"• TP1: {fmt_price(tp1)} | TP2: {fmt_price(tp2)}\n"
+                f"• 📍 Discount ({pos_l}% رنج)"
             )
     elif ready_short:
         tp1, tp2 = e_s - rk_s * 2.0, e_s - rk_s * 3.0
@@ -268,13 +296,14 @@ def analyze_asset(asset: dict):
             alert = (
                 f"🔥 READY SHORT | {asset['name']}\n"
                 f"• ENT: {fmt_price(e_s)} | SL: {fmt_price(s_s)}\n"
-                f"• TP1: {fmt_price(tp1)} | TP2: {fmt_price(tp2)}"
+                f"• TP1: {fmt_price(tp1)} | TP2: {fmt_price(tp2)}\n"
+                f"• 📍 Premium ({pos_s}% رنج)"
             )
-    elif kz_ok and aligned_bull and warn_l_now:
+    elif aligned_bull and warn_l_now and pos_now <= 0.50:
         status = "👀 LONG"
         if ALERT_WARN:
             alert = f"👀 WARN LONG (کمین‌گاه) | {asset['name']} @ {fmt_price(price_now)}"
-    elif kz_ok and aligned_bear and warn_s_now:
+    elif aligned_bear and warn_s_now and pos_now >= 0.50:
         status = "👀 SHORT"
         if ALERT_WARN:
             alert = f"👀 WARN SHORT (کمین‌گاه) | {asset['name']} @ {fmt_price(price_now)}"

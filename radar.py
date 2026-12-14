@@ -29,6 +29,16 @@ ASSETS = [
     {"name": "XRPUSDT", "type": "crypto", "binance": "XRPUSDT", "yf": "XRP-USD"},
 ]
 
+KEYBOARD = {
+    "keyboard": [
+        ["📡 آمار کل ۸ بازار"],
+        ["🥇 طلا", "💶 یورو", "💷 پوند", "🍁 کانادا"],
+        ["₿ بیت", "🔷 اتر", "⚡ سول", "💧 ریپل"],
+    ],
+    "resize_keyboard": True,
+    "is_persistent": False,
+}
+
 
 def send_telegram(text: str):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
@@ -43,12 +53,11 @@ def send_telegram(text: str):
             cur = f"{cur}\n\n{block}" if cur else block
     if cur:
         chunks.append(cur)
-    for part in chunks:
-        r = requests.post(
-            url,
-            json={"chat_id": CHAT_ID, "text": part, "parse_mode": "HTML"},
-            timeout=20,
-        )
+    for idx, part in enumerate(chunks):
+        payload = {"chat_id": CHAT_ID, "text": part, "parse_mode": "HTML"}
+        if idx == len(chunks) - 1:
+            payload["reply_markup"] = KEYBOARD
+        r = requests.post(url, json=payload, timeout=20)
         r.raise_for_status()
 
 

@@ -300,13 +300,15 @@ def analyze_asset(asset: dict, report_only: bool = False):
     times = df.index
     n = len(df)
 
+    # انتخاب آخرین روز معاملاتیِ کامل (عبور از چند کندلِ یکشنبه‌شب در دوشنبه‌ها)
     days = times.floor("D")
     u_days = days.unique()
     pdh = pdl = np.nan
-    if len(u_days) >= 2:
-        prev_d = df[days == u_days[-2]]
-        if not prev_d.empty:
-            pdh, pdl = float(prev_d["High"].max()), float(prev_d["Low"].min())
+    for d in reversed(u_days[:-1]):
+        cand = df[days == d]
+        if len(cand) >= 20:
+            pdh, pdl = float(cand["High"].max()), float(cand["Low"].min())
+            break
 
     cur_d = df[days == u_days[-1]]
     asia_d = cur_d[(cur_d.index.hour >= 0) & (cur_d.index.hour < 7)]

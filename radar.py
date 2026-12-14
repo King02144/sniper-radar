@@ -99,6 +99,34 @@ def fetch_binance(symbol: str, interval: str, limit: int = 400) -> pd.DataFrame:
     return df.set_index("Time")[["Open", "High", "Low", "Close"]].astype(float)
 
 
+def fetch_biquote(symbol: str, interval: str, limit: int = 400) -> pd.DataFrame:
+    url = f"https://biquote.io/api/{symbol}/ohlc"
+    r = requests.get(url, params={"interval": interval, "limit": limit}, timeout=15)
+    r.raise_for_status()
+    raw = r.json()
+    bars = raw.get("bars", raw) if isinstance(raw, dict) else raw
+    if not bars:
+        return pd.DataFrame()
+    df = pd.DataFrame(bars)
+    cols = {c.lower(): c for c in df.columns}
+    t_col = cols.get("opentime") or cols.get("time") or cols.get("timestamp")
+    if not t_col or not all(k in cols for k in ("open", "high", "low", "close")):
+        return pd.DataFrame()
+    if pd.api.types.is_numeric_dtype(df[t_col]):
+        unit = "ms" if float(df[t_col].iloc[0]) > 1e11 else "s"
+        df["Time"] = pd.to_datetime(df[t_col], unit=unit, utc=True)
+    else:
+        df["Time"] = pd.to_datetime(df[t_col], utc=True)
+    df = df.rename(columns={
+        cols["open"]: "Open",
+        cols["high"]: "High",
+        cols["low"]: "Low",
+        cols["close"]: "Close",
+    })
+    df = df.set_index("Time")[["Open", "High", "Low", "Close"]].astype(float)
+    return df[~df.index.duplicated(keep="last")].sort_index()
+
+
 def fetch_yf(ticker: str, period: str, interval: str) -> pd.DataFrame:
     df = yf.Ticker(ticker).history(period=period, interval=interval, auto_adjust=False)
     if df is None or df.empty:
@@ -121,6 +149,22 @@ def get_data(asset: dict):
         except Exception:
             pass
 
+    # اولویت اول برای طلا و فارکس: فید دقیق MT5 اسپات
+    if asset["type"] == "fx":
+        try:
+            df15 = fetch_biquote(asset["name"], "15m", 400)
+            df1h = fetch_biquote(asset["name"], "1h", 500)
+            df4h = fetch_biquote(asset["name"], "4h", 250)
+            if len(df4h) < 60 and len(df1h) >= 240:
+                df4h = df1h.resample("4h").agg({
+                    "Open": "first", "High": "max", "Low": "min", "Close": "last"
+                }).dropna()
+            if len(df15) >= 100 and len(df1h) >= 100 and len(df4h) >= 55:
+                return df15, df1h, df4h
+        except Exception:
+            pass
+
+    # بکاپ اتوماتیک: یاهو فایننس
     df15 = fetch_yf(asset["yf"], period="10d", interval="15m")
     df1h = fetch_yf(asset["yf"], period="60d", interval="1h")
     if df15.empty or df1h.empty:
@@ -443,13 +487,13 @@ def format_all_report(results: list) -> str:
 
     return (
         f"📡 <b>SNIPER RADAR</b>  |  {irst_now_str()}\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
+        f"━━━━━━━━━━━━━━━\n"
         f"🏛 <b>FOREX &amp; GOLD</b>\n\n"
         + "\n\n".join(fx_rows)
-        + "\n\n━━━━━━━━━━━━━━━━━━\n"
+        + "\n\n━━━━━━━━━━━━━━━\n"
         f"🪙 <b>CRYPTO</b>\n\n"
         + "\n\n".join(cr_rows)
-        + "\n\n━━━━━━━━━━━━━━━━━━\n"
+        + "\n\n━━━━━━━━━━━━━━━\n"
         f"💡 برای جزئیات و سطوح دقیق هر ارز، دکمه‌شو پایین بزن 👇"
     )
 
@@ -460,7 +504,7 @@ def format_single_report(r: dict) -> str:
         return f"⚠️ دیتای <b>{r['name']}</b> الان در دسترس نیست ({r['status']})."
     msg = (
         f"🔎 <b>{r['name']}</b>  |  {irst_now_str()}\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
+        f"━━━━━━━━━━━━━━━\n"
         f"💵 Price: <code>{inf['price']}</code>\n"
         f"📊 Bias: 4H{inf['b4']}  1H{inf['b1']}\n"
         f"🚦 Status: <b>{r['status']}</b>\n"
@@ -473,12 +517,11 @@ def format_single_report(r: dict) -> str:
         f"• 4H Dem: {inf['dem']}"
     )
     if r["alert"]:
-        msg += f"\n\n━━━━━━━━━━━━━━━━━━\n{r['alert']}\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.2 چک کن!"
+        msg += f"\n\n━━━━━━━━━━━━━━━\n{r['alert']}\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.2 چک کن!"
     return msg
 
 
 def main():
-    # حالت گزارش دستی (دکمه یا پیام تلگرام)
     if RADAR_CMD:
         cmd_up = RADAR_CMD.upper()
         if cmd_up == "ALL":
@@ -502,7 +545,6 @@ def main():
             send_telegram("❓ ارز درخواستی تو لیست ۸ تایی رادار نیست.")
         return
 
-    # حالت اتوماتیک ۱۵ دقیقه‌ای (بدون کوچک‌ترین تداخل)
     results, alerts = [], []
     for asset in ASSETS:
         try:
@@ -514,7 +556,7 @@ def main():
             alerts.append(res["alert"])
 
     if alerts:
-        msg = "\n\n━━━━━━━━━━━━━━━━━━\n\n".join(alerts)
+        msg = "\n\n━━━━━━━━━━━━━━━\n\n".join(alerts)
         msg += "\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.2 چک کن!"
         send_telegram(msg)
     if FORCE_REPORT:

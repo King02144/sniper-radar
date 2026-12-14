@@ -52,6 +52,19 @@ def send_telegram(text: str):
         r.raise_for_status()
 
 
+def delete_telegram(msg_id: str):
+    if not msg_id or not str(msg_id).isdigit():
+        return
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/deleteMessage",
+            json={"chat_id": CHAT_ID, "message_id": int(msg_id)},
+            timeout=10,
+        )
+    except Exception:
+        pass
+
+
 def fmt_price(v) -> str:
     if v is None or (isinstance(v, float) and np.isnan(v)):
         return "—"
@@ -149,7 +162,6 @@ def get_data(asset: dict):
         except Exception:
             pass
 
-    # اولویت اول برای طلا و فارکس: فید دقیق MT5 اسپات
     if asset["type"] == "fx":
         try:
             df15 = fetch_biquote(asset["name"], "15m", 400)
@@ -164,7 +176,6 @@ def get_data(asset: dict):
         except Exception:
             pass
 
-    # بکاپ اتوماتیک: یاهو فایننس
     df15 = fetch_yf(asset["yf"], period="10d", interval="15m")
     df1h = fetch_yf(asset["yf"], period="60d", interval="1h")
     if df15.empty or df1h.empty:
@@ -523,26 +534,31 @@ def format_single_report(r: dict) -> str:
 
 def main():
     if RADAR_CMD:
-        cmd_up = RADAR_CMD.upper()
-        if cmd_up == "ALL":
-            results = []
-            for asset in ASSETS:
-                try:
-                    results.append(analyze_asset(asset, report_only=True))
-                except Exception:
-                    results.append({"name": asset["name"], "type": asset["type"], "bias": "—", "status": "⚠️ ERR", "alert": "", "info": None})
-            send_telegram(format_all_report(results))
-            return
+        parts = RADAR_CMD.split(":", 1)
+        cmd_up = parts[0].strip().upper()
+        wait_msg_id = parts[1].strip() if len(parts) > 1 else ""
+        try:
+            if cmd_up == "ALL":
+                results = []
+                for asset in ASSETS:
+                    try:
+                        results.append(analyze_asset(asset, report_only=True))
+                    except Exception:
+                        results.append({"name": asset["name"], "type": asset["type"], "bias": "—", "status": "⚠️ ERR", "alert": "", "info": None})
+                send_telegram(format_all_report(results))
+                return
 
-        target = next((a for a in ASSETS if a["name"].upper() == cmd_up), None)
-        if target:
-            try:
-                res = analyze_asset(target, report_only=True)
-                send_telegram(format_single_report(res))
-            except Exception:
-                send_telegram(f"⚠️ خطا در دریافت دیتای <b>{target['name']}</b>")
-        else:
-            send_telegram("❓ ارز درخواستی تو لیست ۸ تایی رادار نیست.")
+            target = next((a for a in ASSETS if a["name"].upper() == cmd_up), None)
+            if target:
+                try:
+                    res = analyze_asset(target, report_only=True)
+                    send_telegram(format_single_report(res))
+                except Exception:
+                    send_telegram(f"⚠️ خطا در دریافت دیتای <b>{target['name']}</b>")
+            else:
+                send_telegram("❓ ارز درخواستی تو لیست ۸ تایی رادار نیست.")
+        finally:
+            delete_telegram(wait_msg_id)
         return
 
     results, alerts = [], []

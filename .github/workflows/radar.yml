@@ -3,25 +3,28 @@ name: Sniper Radar 8x
 on:
   workflow_dispatch:
     inputs:
-      force_report:
-        description: "Send 8x status table (Test)"
+      cmd:
+        description: "Empty = Auto Radar | all = 8 Assets | or Symbol (SOLUSDT)"
         required: false
-        default: false
-        type: boolean
+        default: ""
+      force_report:
+        description: "Send full report (true/false)"
+        required: false
+        default: "false"
 
 jobs:
-  scan:
+  run-radar:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install packages
-        run: pip install --quiet requests numpy pandas yfinance
+      - run: pip install requests numpy pandas yfinance
       - name: Run Sniper Radar
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
-          FORCE_REPORT: ${{ inputs.force_report || false }}
+          RADAR_CMD: ${{ inputs.cmd }}
+          FORCE_REPORT: ${{ inputs.force_report }}
         run: python radar.py

@@ -44,7 +44,11 @@ def send_telegram(text: str):
     if cur:
         chunks.append(cur)
     for part in chunks:
-        r = requests.post(url, json={"chat_id": CHAT_ID, "text": part}, timeout=20)
+        r = requests.post(
+            url,
+            json={"chat_id": CHAT_ID, "text": part, "parse_mode": "HTML"},
+            timeout=20,
+        )
         r.raise_for_status()
 
 
@@ -199,7 +203,7 @@ def nearest_zone_str(zones, price: float, is_sup: bool) -> str:
 def analyze_asset(asset: dict, report_only: bool = False):
     df15, df1h, df4h = get_data(asset)
     if len(df15) < 80 or len(df1h) < 60 or len(df4h) < 55:
-        return {"name": asset["name"], "bias": "—", "status": "⚠️ NO DATA", "alert": "", "info": None}
+        return {"name": asset["name"], "type": asset["type"], "bias": "—", "status": "⚠️ NO DATA", "alert": "", "info": None}
 
     ema1h = df1h["Close"].ewm(span=50, adjust=False).mean()
     ema4h = df4h["Close"].ewm(span=50, adjust=False).mean()
@@ -219,9 +223,9 @@ def analyze_asset(asset: dict, report_only: bool = False):
 
     if not report_only:
         if stale:
-            return {"name": asset["name"], "bias": bias_txt, "status": "💤 CLOSED", "alert": "", "info": None}
+            return {"name": asset["name"], "type": asset["type"], "bias": bias_txt, "status": "💤 CLOSED", "alert": "", "info": None}
         if not session_ok:
-            return {"name": asset["name"], "bias": bias_txt, "status": off_label, "alert": "", "info": None}
+            return {"name": asset["name"], "type": asset["type"], "bias": bias_txt, "status": off_label, "alert": "", "info": None}
 
     zones_4h = get_4h_zones(df4h)
     dem_zones = [z for z in zones_4h if not z[0]]
@@ -321,6 +325,7 @@ def analyze_asset(asset: dict, report_only: bool = False):
     pos_now = (price_now - rng_lo) / rng_span
     pos_pct = int(round(pos_now * 100))
     loc_label = f"Premium ({pos_pct}%)" if pos_pct >= 50 else f"Discount ({pos_pct}%)"
+    loc_short = f"Prem {pos_pct}%" if pos_pct >= 50 else f"Disc {pos_pct}%"
 
     sup_str = nearest_zone_str(sup_zones, price_now, True)
     dem_str = nearest_zone_str(dem_zones, price_now, False)
@@ -342,18 +347,18 @@ def analyze_asset(asset: dict, report_only: bool = False):
         status = "🔥 LONG"
         if ALERT_READY:
             alert = (
-                f"🚀 {asset['name']}\n"
-                f"🟢 Long 🔼\n"
-                f"📍 Entry: {fmt_price(e_l)} (Limit)\n"
-                f"🔥 Risk: {RISK_PCT}% (${risk_usd}) | Size: {size_txt}\n"
-                f"⛔ Stop-Loss: {fmt_price(s_l)}\n\n"
-                f"TARGETS:\n"
-                f"🎯 TP1 (2R): {fmt_price(tp1)}\n"
-                f"🎯 TP2 (3R): {fmt_price(tp2)}\n\n"
-                f"📊 DETAILS (15M Sniper):\n"
+                f"🚀 <b>{asset['name']}</b>\n"
+                f"🟢 <b>Long</b> 🔼\n"
+                f"📍 Entry: <code>{fmt_price(e_l)}</code> (Limit)\n"
+                f"🔥 Risk: {RISK_PCT}% (${risk_usd}) | Size: <b>{size_txt}</b>\n"
+                f"⛔ Stop-Loss: <code>{fmt_price(s_l)}</code>\n\n"
+                f"<b>TARGETS:</b>\n"
+                f"🎯 TP1 (2R): <code>{fmt_price(tp1)}</code>\n"
+                f"🎯 TP2 (3R): <code>{fmt_price(tp2)}</code>\n\n"
+                f"📊 <b>DETAILS (15M Sniper):</b>\n"
                 f"• Bias: 4H{b4} 1H{b1} | Discount ({pos_l}%)\n"
-                f"• Asia: {fmt_price(asia_h)} / {fmt_price(asia_l)}\n"
-                f"• PDH/L: {fmt_price(pdh)} / {fmt_price(pdl)}\n"
+                f"• Asia: <code>{fmt_price(asia_h)}</code> / <code>{fmt_price(asia_l)}</code>\n"
+                f"• PDH/L: <code>{fmt_price(pdh)}</code> / <code>{fmt_price(pdl)}</code>\n"
                 f"• 4H Sup: {sup_str}\n"
                 f"• 4H Dem: {dem_str}"
             )
@@ -363,18 +368,18 @@ def analyze_asset(asset: dict, report_only: bool = False):
         status = "🔥 SHORT"
         if ALERT_READY:
             alert = (
-                f"🚀 {asset['name']}\n"
-                f"🔴 Short 🔽\n"
-                f"📍 Entry: {fmt_price(e_s)} (Limit)\n"
-                f"🔥 Risk: {RISK_PCT}% (${risk_usd}) | Size: {size_txt}\n"
-                f"⛔ Stop-Loss: {fmt_price(s_s)}\n\n"
-                f"TARGETS:\n"
-                f"🎯 TP1 (2R): {fmt_price(tp1)}\n"
-                f"🎯 TP2 (3R): {fmt_price(tp2)}\n\n"
-                f"📊 DETAILS (15M Sniper):\n"
+                f"🚀 <b>{asset['name']}</b>\n"
+                f"🔴 <b>Short</b> 🔽\n"
+                f"📍 Entry: <code>{fmt_price(e_s)}</code> (Limit)\n"
+                f"🔥 Risk: {RISK_PCT}% (${risk_usd}) | Size: <b>{size_txt}</b>\n"
+                f"⛔ Stop-Loss: <code>{fmt_price(s_s)}</code>\n\n"
+                f"<b>TARGETS:</b>\n"
+                f"🎯 TP1 (2R): <code>{fmt_price(tp1)}</code>\n"
+                f"🎯 TP2 (3R): <code>{fmt_price(tp2)}</code>\n\n"
+                f"📊 <b>DETAILS (15M Sniper):</b>\n"
                 f"• Bias: 4H{b4} 1H{b1} | Premium ({pos_s}%)\n"
-                f"• Asia: {fmt_price(asia_h)} / {fmt_price(asia_l)}\n"
-                f"• PDH/L: {fmt_price(pdh)} / {fmt_price(pdl)}\n"
+                f"• Asia: <code>{fmt_price(asia_h)}</code> / <code>{fmt_price(asia_l)}</code>\n"
+                f"• PDH/L: <code>{fmt_price(pdh)}</code> / <code>{fmt_price(pdl)}</code>\n"
                 f"• 4H Sup: {sup_str}\n"
                 f"• 4H Dem: {dem_str}"
             )
@@ -382,9 +387,9 @@ def analyze_asset(asset: dict, report_only: bool = False):
         status = "👀 LONG"
         if ALERT_WARN:
             alert = (
-                f"👀 {asset['name']} (کمین‌گاه)\n"
-                f"🟢 Watch Long 🔼\n"
-                f"📍 Price: {fmt_price(price_now)}\n"
+                f"👀 <b>{asset['name']}</b> (کمین‌گاه)\n"
+                f"🟢 <b>Watch Long</b> 🔼\n"
+                f"📍 Price: <code>{fmt_price(price_now)}</code>\n"
                 f"📊 4H{b4} 1H{b1} | {loc_label}\n"
                 f"• Asia: {fmt_price(asia_h)} / {fmt_price(asia_l)}\n"
                 f"• PDH/L: {fmt_price(pdh)} / {fmt_price(pdl)}"
@@ -393,9 +398,9 @@ def analyze_asset(asset: dict, report_only: bool = False):
         status = "👀 SHORT"
         if ALERT_WARN:
             alert = (
-                f"👀 {asset['name']} (کمین‌گاه)\n"
-                f"🔴 Watch Short 🔽\n"
-                f"📍 Price: {fmt_price(price_now)}\n"
+                f"👀 <b>{asset['name']}</b> (کمین‌گاه)\n"
+                f"🔴 <b>Watch Short</b> 🔽\n"
+                f"📍 Price: <code>{fmt_price(price_now)}</code>\n"
                 f"📊 4H{b4} 1H{b1} | {loc_label}\n"
                 f"• Asia: {fmt_price(asia_h)} / {fmt_price(asia_l)}\n"
                 f"• PDH/L: {fmt_price(pdh)} / {fmt_price(pdl)}"
@@ -410,10 +415,11 @@ def analyze_asset(asset: dict, report_only: bool = False):
         "sup": sup_str,
         "dem": dem_str,
         "loc": loc_label,
+        "loc_short": loc_short,
         "atr": fmt_price(float(atr[i])),
         "session_ok": session_ok,
     }
-    return {"name": asset["name"], "bias": bias_txt, "status": status, "alert": alert, "info": info}
+    return {"name": asset["name"], "type": asset["type"], "bias": bias_txt, "status": status, "alert": alert, "info": info}
 
 
 def irst_now_str() -> str:
@@ -421,47 +427,58 @@ def irst_now_str() -> str:
     return now_ir.strftime("%H:%M IRST")
 
 
+def _fmt_row(r: dict) -> str:
+    inf = r.get("info")
+    if not inf:
+        return f"• <b>{r['name']}</b>  |  {r['bias']}  •  {r['status']}"
+    return (
+        f"• <b>{r['name']}</b>  |  <code>{inf['price']}</code>\n"
+        f"  4H{inf['b4']} 1H{inf['b1']} • {inf['loc_short']} • {r['status']}"
+    )
+
+
 def format_all_report(results: list) -> str:
-    header = f"📡 گزارش دقیق ۸ بازار (Sniper 8x)\n🕒 {irst_now_str()}"
-    blocks = [header]
-    for r in results:
-        inf = r.get("info")
-        if not inf:
-            blocks.append(f"▫️ {r['name']} | {r['bias']} | {r['status']}")
-            continue
-        blocks.append(
-            f"📌 {r['name']} | {inf['price']} | 4H{inf['b4']} 1H{inf['b1']} | {r['status']}\n"
-            f"• Asia: {inf['asia']} | PD: {inf['pd']}\n"
-            f"• 4H Sup: {inf['sup']} | Dem: {inf['dem']}\n"
-            f"• رنج: {inf['loc']}"
-        )
-    return "\n\n".join(blocks)
+    fx_rows = [_fmt_row(r) for r in results if r.get("type") == "fx"]
+    cr_rows = [_fmt_row(r) for r in results if r.get("type") == "crypto"]
+
+    return (
+        f"📡 <b>SNIPER RADAR</b>  |  {irst_now_str()}\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"🏛 <b>FOREX &amp; GOLD</b>\n\n"
+        + "\n\n".join(fx_rows)
+        + "\n\n━━━━━━━━━━━━━━━━━━\n"
+        f"🪙 <b>CRYPTO</b>\n\n"
+        + "\n\n".join(cr_rows)
+        + "\n\n━━━━━━━━━━━━━━━━━━\n"
+        f"💡 برای جزئیات و سطوح دقیق هر ارز، دکمه‌شو پایین بزن 👇"
+    )
 
 
 def format_single_report(r: dict) -> str:
     inf = r.get("info")
     if not inf:
-        return f"⚠️ دیتای {r['name']} الان در دسترس نیست ({r['status']})."
+        return f"⚠️ دیتای <b>{r['name']}</b> الان در دسترس نیست ({r['status']})."
     msg = (
-        f"🔎 آمار دقیق {r['name']} ({irst_now_str()})\n\n"
-        f"💵 Price: {inf['price']}\n"
+        f"🔎 <b>{r['name']}</b>  |  {irst_now_str()}\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"💵 Price: <code>{inf['price']}</code>\n"
         f"📊 Bias: 4H{inf['b4']}  1H{inf['b1']}\n"
-        f"🚦 Status: {r['status']}\n"
-        f"📍 Location: {inf['loc']}\n"
-        f"📏 15M ATR: {inf['atr']}\n\n"
-        f"🧭 KEY LEVELS:\n"
-        f"• Asia H/L: {inf['asia']}\n"
-        f"• PDH / PDL: {inf['pd']}\n"
+        f"🚦 Status: <b>{r['status']}</b>\n"
+        f"📍 Range: {inf['loc']}\n"
+        f"📏 15M ATR: <code>{inf['atr']}</code>\n\n"
+        f"🧭 <b>KEY LEVELS:</b>\n"
+        f"• Asia H/L: <code>{inf['asia']}</code>\n"
+        f"• PDH / PDL: <code>{inf['pd']}</code>\n"
         f"• 4H Sup: {inf['sup']}\n"
         f"• 4H Dem: {inf['dem']}"
     )
     if r["alert"]:
-        msg += f"\n\n━━━━━━━━━━━━━━\n{r['alert']}\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.2 چک کن!"
+        msg += f"\n\n━━━━━━━━━━━━━━━━━━\n{r['alert']}\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.2 چک کن!"
     return msg
 
 
 def main():
-    # حالت گزارش دستی (وقتی خودت از تلگرام پیام میدی)
+    # حالت گزارش دستی (دکمه یا پیام تلگرام)
     if RADAR_CMD:
         cmd_up = RADAR_CMD.upper()
         if cmd_up == "ALL":
@@ -470,7 +487,7 @@ def main():
                 try:
                     results.append(analyze_asset(asset, report_only=True))
                 except Exception:
-                    results.append({"name": asset["name"], "bias": "—", "status": "⚠️ ERR", "alert": "", "info": None})
+                    results.append({"name": asset["name"], "type": asset["type"], "bias": "—", "status": "⚠️ ERR", "alert": "", "info": None})
             send_telegram(format_all_report(results))
             return
 
@@ -480,24 +497,24 @@ def main():
                 res = analyze_asset(target, report_only=True)
                 send_telegram(format_single_report(res))
             except Exception:
-                send_telegram(f"⚠️ خطا در دریافت دیتای {target['name']}")
+                send_telegram(f"⚠️ خطا در دریافت دیتای <b>{target['name']}</b>")
         else:
-            send_telegram(f"❓ ارز {RADAR_CMD} تو لیست ۸ تایی رادار نیست.")
+            send_telegram("❓ ارز درخواستی تو لیست ۸ تایی رادار نیست.")
         return
 
-    # حالت اتوماتیک ۱۵ دقیقه‌ای (دقیقاً مثل قبل بدون تداخل)
+    # حالت اتوماتیک ۱۵ دقیقه‌ای (بدون کوچک‌ترین تداخل)
     results, alerts = [], []
     for asset in ASSETS:
         try:
             res = analyze_asset(asset, report_only=False)
         except Exception:
-            res = {"name": asset["name"], "bias": "—", "status": "⚠️ ERR", "alert": "", "info": None}
+            res = {"name": asset["name"], "type": asset["type"], "bias": "—", "status": "⚠️ ERR", "alert": "", "info": None}
         results.append(res)
         if res["alert"]:
             alerts.append(res["alert"])
 
     if alerts:
-        msg = "\n\n━━━━━━━━━━━━━━\n\n".join(alerts)
+        msg = "\n\n━━━━━━━━━━━━━━━━━━\n\n".join(alerts)
         msg += "\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.2 چک کن!"
         send_telegram(msg)
     if FORCE_REPORT:

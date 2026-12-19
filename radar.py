@@ -13,6 +13,7 @@ RADAR_CMD = os.environ.get("RADAR_CMD", "").strip()
 ALERT_READY = True
 ALERT_WARN = True
 USE_SESSION_LOCK = True   # فقط ۱۱:۰۰ تا ۲۲:۰۰ ایران (لندن + نیویورک)
+BLOCK_FRIDAY = True       # قانون جدید: جمعه‌ها ترید جدید ممنوع (فقط دوشنبه تا پنج‌شنبه)
 BLOCK_WEEKEND = True      # سکوت کامل شنبه و یکشنبه (قانون SGB)
 
 ACCOUNT_BALANCE = 1000.0  # بالانس حساب ($)
@@ -23,21 +24,27 @@ ASSETS = [
     {"name": "EURUSD",  "type": "fx",     "yf": "EURUSD=X"},
     {"name": "GBPUSD",  "type": "fx",     "yf": "GBPUSD=X"},
     {"name": "USDCAD",  "type": "fx",     "yf": "USDCAD=X"},
+    {"name": "USDJPY",  "type": "fx",     "yf": "USDJPY=X"},
+    {"name": "AUDUSD",  "type": "fx",     "yf": "AUDUSD=X"},
+    {"name": "GBPJPY",  "type": "fx",     "yf": "GBPJPY=X"},
+    {"name": "EURJPY",  "type": "fx",     "yf": "EURJPY=X"},
     {"name": "BTCUSDT", "type": "crypto", "binance": "BTCUSDT", "yf": "BTC-USD"},
-    {"name": "ETHUSDT", "type": "crypto", "binance": "ETHUSDT", "yf": "ETH-USD"},
     {"name": "SOLUSDT", "type": "crypto", "binance": "SOLUSDT", "yf": "SOL-USD"},
     {"name": "XRPUSDT", "type": "crypto", "binance": "XRPUSDT", "yf": "XRP-USD"},
 ]
 
 KEYBOARD = {
     "keyboard": [
-        ["📡 آمار کل ۸ بازار"],
+        ["📡 آمار کل ۱۱ بازار"],
         ["🥇 طلا", "💶 یورو", "💷 پوند", "🍁 کانادا"],
-        ["₿ بیت", "🔷 اتر", "⚡ سول", "💧 ریپل"],
+        ["💴 ین", "🦘 اُزی", "🇬🇧 پوندین", "🇪🇺 یوروین"],
+        ["₿ بیت", "⚡ سول", "💧 ریپل"],
     ],
     "resize_keyboard": True,
     "is_persistent": False,
 }
+
+_USDJPY_CACHE = None
 
 
 def send_telegram(text: str):
@@ -84,6 +91,27 @@ def fmt_price(v) -> str:
     return f"{v:.5f}"
 
 
+def get_usdjpy_rate() -> float:
+    global _USDJPY_CACHE
+    if _USDJPY_CACHE and _USDJPY_CACHE > 0:
+        return _USDJPY_CACHE
+    try:
+        df = fetch_biquote("USDJPY", "15m", 5)
+        if not df.empty:
+            _USDJPY_CACHE = float(df["Close"].iloc[-1])
+            return _USDJPY_CACHE
+    except Exception:
+        pass
+    try:
+        df = fetch_yf("USDJPY=X", period="5d", interval="1h")
+        if not df.empty:
+            _USDJPY_CACHE = float(df["Close"].iloc[-1])
+            return _USDJPY_CACHE
+    except Exception:
+        pass
+    return 155.0
+
+
 def calc_size(asset: dict, entry: float, sl: float) -> str:
     risk_usd = ACCOUNT_BALANCE * (RISK_PCT / 100.0)
     rk = abs(entry - sl)
@@ -97,10 +125,14 @@ def calc_size(asset: dict, entry: float, sl: float) -> str:
         if units >= 1:
             return f"{units:.2f} {coin}"
         return f"{units:.4f} {coin}"
-    if asset["name"] == "XAUUSD":
+    name = asset["name"]
+    if name == "XAUUSD":
         lots = risk_usd / (rk * 100.0)
-    elif asset["name"] == "USDCAD":
+    elif name in ("USDCAD", "USDJPY"):
         lots = risk_usd / ((rk / entry) * 100000.0)
+    elif name.endswith("JPY"):
+        jpy_rate = get_usdjpy_rate()
+        lots = risk_usd / ((rk / jpy_rate) * 100000.0)
     else:
         lots = risk_usd / (rk * 100000.0)
     if lots < 0.01:
@@ -203,6 +235,8 @@ def calc_atr(df: pd.DataFrame, length: int = 14) -> pd.Series:
 
 
 def get_session_status(close_ts: pd.Timestamp):
+    if BLOCK_FRIDAY and close_ts.weekday() == 4:
+        return False, "🚫 FRIDAY"
     if BLOCK_WEEKEND and close_ts.weekday() >= 5:
         return False, "🚫 WKND"
     if not USE_SESSION_LOCK:
@@ -265,6 +299,7 @@ def nearest_zone_str(zones, price: float, is_sup: bool) -> str:
 
 
 def analyze_asset(asset: dict, report_only: bool = False):
+    global _USDJPY_CACHE
     df15, df1h, df4h = get_data(asset)
     if len(df15) < 80 or len(df1h) < 60 or len(df4h) < 55:
         return {"name": asset["name"], "type": asset["type"], "bias": "—", "status": "⚠️ NO DATA", "alert": "", "info": None}
@@ -284,6 +319,9 @@ def analyze_asset(asset: dict, report_only: bool = False):
     stale = (datetime.now(timezone.utc) - last_ts).total_seconds() > 3600
     close_ts = last_ts + pd.Timedelta(minutes=15)
     session_ok, off_label = get_session_status(close_ts)
+
+    if asset["name"] == "USDJPY" and not df.empty:
+        _USDJPY_CACHE = float(df["Close"].iloc[-1])
 
     if not report_only:
         if stale:
@@ -539,7 +577,7 @@ def format_single_report(r: dict) -> str:
         f"• 4H Dem: {inf['dem']}"
     )
     if r["alert"]:
-        msg += f"\n\n━━━━━━━━━━━━━━━\n{r['alert']}\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.2 چک کن!"
+        msg += f"\n\n━━━━━━━━━━━━━━━\n{r['alert']}\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.4 چک کن!"
     return msg
 
 
@@ -567,10 +605,19 @@ def main():
                 except Exception:
                     send_telegram(f"⚠️ خطا در دریافت دیتای <b>{target['name']}</b>")
             else:
-                send_telegram("❓ ارز درخواستی تو لیست ۸ تایی رادار نیست.")
+                send_telegram("❓ ارز درخواستی تو لیست ۱۱ تایی رادار نیست.")
         finally:
             delete_telegram(wait_msg_id)
         return
+
+    now_utc = datetime.now(timezone.utc)
+    if not FORCE_REPORT:
+        if BLOCK_FRIDAY and now_utc.weekday() == 4:
+            print("🚫 Friday Lock active — skipping scheduled scan.")
+            return
+        if BLOCK_WEEKEND and now_utc.weekday() >= 5:
+            print("🚫 Weekend Lock active — skipping scheduled scan.")
+            return
 
     results, alerts = [], []
     for asset in ASSETS:
@@ -584,7 +631,7 @@ def main():
 
     if alerts:
         msg = "\n\n━━━━━━━━━━━━━━━\n\n".join(alerts)
-        msg += "\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.2 چک کن!"
+        msg += "\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.4 چک کن!"
         send_telegram(msg)
     if FORCE_REPORT:
         send_telegram(format_all_report(results))

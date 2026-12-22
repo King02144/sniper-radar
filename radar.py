@@ -30,8 +30,6 @@ ASSETS = [
     {"name": "GBPJPY",  "type": "fx",     "yf": "GBPJPY=X"},
     {"name": "EURJPY",  "type": "fx",     "yf": "EURJPY=X"},
     {"name": "BTCUSDT", "type": "crypto", "binance": "BTCUSDT", "yf": "BTC-USD"},
-    {"name": "SOLUSDT", "type": "crypto", "binance": "SOLUSDT", "yf": "SOL-USD"},
-    {"name": "XRPUSDT", "type": "crypto", "binance": "XRPUSDT", "yf": "XRP-USD"},
 ]
 
 KEYBOARD = {
@@ -39,7 +37,7 @@ KEYBOARD = {
         ["📡 آمار کل ۱۱ بازار"],
         ["🥇 طلا", "💶 یورو", "💷 پوند", "🍁 کانادا"],
         ["💴 ین", "🦘 اُزی", "🇬🇧 پوندین", "🇪🇺 یوروین"],
-        ["₿ بیت", "⚡ سول", "💧 ریپل"],
+        ["₿ بیت"],
     ],
     "resize_keyboard": True,
     "is_persistent": False,
@@ -643,7 +641,7 @@ def main():
                 except Exception:
                     send_telegram(f"⚠️ خطا در دریافت دیتای <b>{target['name']}</b>")
             else:
-                send_telegram("❓ ارز درخواستی تو لیست ۱۱ تایی رادار نیست.")
+                send_telegram("❓ ارز درخواستی تو لیست ۹ تایی رادار نیست.")
         finally:
             delete_telegram(wait_msg_id)
         return

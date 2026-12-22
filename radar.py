@@ -363,7 +363,7 @@ def analyze_asset(asset: dict, report_only: bool = False):
     asia_h = float(asia_d["High"].max()) if not asia_d.empty else np.nan
     asia_l = float(asia_d["Low"].min()) if not asia_d.empty else np.nan
 
-    piv = 6
+    piv = 2
     last_h = last_l = np.nan
     h_brk = l_brk = False
     s_dir = 0

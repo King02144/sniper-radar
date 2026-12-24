@@ -15,7 +15,9 @@ ALERT_WARN = True
 USE_SESSION_LOCK = True          # فقط ۱۱:۰۰ تا ۲۲:۰۰ ایران (لندن + نیویورک)
 BLOCK_FRIDAY = True              # جمعه‌ها ترید جدید ممنوع (فقط دوشنبه تا پنج‌شنبه)
 BLOCK_WEEKEND = True             # سکوت کامل شنبه و یکشنبه (قانون SGB)
-USE_M2_FRESH_EXCEPTION = True    # استثنای M2: برخورد اول به زون Fresh 4H رنگ 1H رو نادیده می‌گیره
+
+LIMIT_EXPIRY_HOURS = 2           # انقضای سفارش لیمیت: ۲ ساعت
+LIMIT_EXPIRY_BARS = 8            # معادل ۸ کندل ۱۵ دقیقه
 
 ACCOUNT_BALANCE = 1000.0         # بالانس حساب ($)
 RISK_PCT = 0.5                   # درصد ریسک هر معامله (0.5% = $5)
@@ -26,7 +28,6 @@ ASSETS = [
     {"name": "GBPUSD",  "type": "fx",     "yf": "GBPUSD=X"},
     {"name": "USDCAD",  "type": "fx",     "yf": "USDCAD=X"},
     {"name": "USDJPY",  "type": "fx",     "yf": "USDJPY=X"},
-    {"name": "AUDUSD",  "type": "fx",     "yf": "AUDUSD=X"},
     {"name": "GBPJPY",  "type": "fx",     "yf": "GBPJPY=X"},
     {"name": "EURJPY",  "type": "fx",     "yf": "EURJPY=X"},
     {"name": "BTCUSDT", "type": "crypto", "binance": "BTCUSDT", "yf": "BTC-USD"},
@@ -34,10 +35,9 @@ ASSETS = [
 
 KEYBOARD = {
     "keyboard": [
-        ["📡 آمار کل ۱۱ بازار"],
+        ["📡 آمار کل ۸ بازار"],
         ["🥇 طلا", "💶 یورو", "💷 پوند", "🍁 کانادا"],
-        ["💴 ین", "🦘 اُزی", "🇬🇧 پوندین", "🇪🇺 یوروین"],
-        ["₿ بیت"],
+        ["💴 ین", "🇬🇧 پوندین", "🇪🇺 یوروین", "₿ بیت"],
     ],
     "resize_keyboard": True,
     "is_persistent": False,
@@ -253,7 +253,7 @@ def get_4h_zones(df4h: pd.DataFrame):
     zones = []
     for i in range(15, len(df)):
         kept = []
-        for is_sup, top_p, bot_p, tch, in_z, last_t in zones:
+        for is_sup, top_p, bot_p, tch, in_z in zones:
             broken = (closes[i] > top_p) if is_sup else (closes[i] < bot_p)
             if broken:
                 continue
@@ -261,12 +261,11 @@ def get_4h_zones(df4h: pd.DataFrame):
             if tapped and not in_z:
                 tch += 1
                 in_z = True
-                last_t = i
                 if tch >= 3:
                     continue
             elif not tapped:
                 in_z = False
-            kept.append([is_sup, top_p, bot_p, tch, in_z, last_t])
+            kept.append([is_sup, top_p, bot_p, tch, in_z])
         zones = kept
 
         body = closes[i] - opens[i]
@@ -281,18 +280,13 @@ def get_4h_zones(df4h: pd.DataFrame):
         s_bot = min(opens[i - 1], closes[i - 1]) if (highs[i - 1] - lows[i - 1]) > 1.1 * atr[i] else lows[i - 1]
 
         if bull_imp and d_top > b_low and closes[i] > d_top + 0.25 * atr[i]:
-            zones.append([False, float(d_top), float(b_low), 0, False, -1])
+            zones.append([False, float(d_top), float(b_low), 0, False])
         if bear_imp and b_high > s_bot and closes[i] < s_bot - 0.25 * atr[i]:
-            zones.append([True, float(b_high), float(s_bot), 0, False, -1])
+            zones.append([True, float(b_high), float(s_bot), 0, False])
         if len(zones) > 25:
             zones = zones[-25:]
 
-    last_idx = len(df) - 1
-    # z[5] == True یعنی زون Fresh (یا اولین برخوردش همین کندل 4H آخر بوده -> مجاز برای M2)
-    return [
-        [z[0], z[1], z[2], z[3], z[4], (z[3] == 0 or (z[3] == 1 and z[5] == last_idx))]
-        for z in zones if z[3] <= 1
-    ]
+    return [[z[0], z[1], z[2], z[3]] for z in zones if z[3] <= 1]
 
 
 def nearest_zone_str(zones, price: float, is_sup: bool) -> str:
@@ -338,8 +332,6 @@ def analyze_asset(asset: dict, report_only: bool = False):
     zones_4h = get_4h_zones(df4h)
     dem_zones = [z for z in zones_4h if not z[0]]
     sup_zones = [z for z in zones_4h if z[0]]
-    fresh_dem_zones = [z for z in dem_zones if z[5]]
-    fresh_sup_zones = [z for z in sup_zones if z[5]]
 
     atr = calc_atr(df, 14).values
     highs, lows, closes = df["High"].values, df["Low"].values, df["Close"].values
@@ -367,9 +359,7 @@ def analyze_asset(asset: dict, report_only: bool = False):
     s_dir = 0
     last_bull_brk = last_bear_brk = -999
     last_bull_poi = last_bear_poi = -999
-    last_bull_fresh = last_bear_fresh = -999
     warn_l_now = warn_s_now = False
-    warn_l_fresh_now = warn_s_fresh_now = False
 
     for i in range(25, n):
         c_idx = i - piv
@@ -389,8 +379,6 @@ def analyze_asset(asset: dict, report_only: bool = False):
 
         hit_dem = any(lows[i] <= z[1] and highs[i] >= z[2] for z in dem_zones)
         hit_sup = any(highs[i] >= z[2] and lows[i] <= z[1] for z in sup_zones)
-        hit_fresh_dem = any(lows[i] <= z[1] and highs[i] >= z[2] for z in fresh_dem_zones)
-        hit_fresh_sup = any(highs[i] >= z[2] and lows[i] <= z[1] for z in fresh_sup_zones)
 
         hit_pdl = (not np.isnan(pdl)) and lows[i] <= pdl and closes[i] >= pdl - 0.5 * atr[i]
         hit_pdh = (not np.isnan(pdh)) and highs[i] >= pdh and closes[i] <= pdh + 0.5 * atr[i]
@@ -403,27 +391,18 @@ def analyze_asset(asset: dict, report_only: bool = False):
             last_bull_poi = i
         if hit_sup or hit_pdh or hit_ash or swp_hi:
             last_bear_poi = i
-        if hit_fresh_dem:
-            last_bull_fresh = i
-        if hit_fresh_sup:
-            last_bear_fresh = i
 
         if i == n - 1:
             warn_l_now = hit_dem or hit_pdl or hit_asl
             warn_s_now = hit_sup or hit_pdh or hit_ash
-            warn_l_fresh_now = hit_fresh_dem
-            warn_s_fresh_now = hit_fresh_sup
 
     i = n - 1
     bull_ctx_ok = (i - last_bull_poi) <= 24
     bear_ctx_ok = (i - last_bear_poi) <= 24
-    bull_fresh_ok = USE_M2_FRESH_EXCEPTION and ((i - last_bull_fresh) <= 24)
-    bear_fresh_ok = USE_M2_FRESH_EXCEPTION and ((i - last_bear_fresh) <= 24)
 
-    bias_ok_long = aligned_bull or (h4_bull and bull_fresh_ok)
-    bias_ok_short = aligned_bear or ((not h4_bull) and bear_fresh_ok)
-    is_m2_long = (not aligned_bull) and h4_bull and bull_fresh_ok
-    is_m2_short = (not aligned_bear) and (not h4_bull) and bear_fresh_ok
+    # فقط ستاپ خالص STD (هم‌جهت بودن کامل 4H و 1H)
+    bias_ok_long = aligned_bull
+    bias_ok_short = aligned_bear
 
     bull_struct_ok = (s_dir == 1) and ((i - last_bull_brk) <= 12) and (last_bull_brk >= last_bull_poi - 2)
     bear_struct_ok = (s_dir == -1) and ((i - last_bear_brk) <= 12) and (last_bear_brk >= last_bear_poi - 2)
@@ -469,8 +448,8 @@ def analyze_asset(asset: dict, report_only: bool = False):
     ready_long = can_trade and bias_ok_long and bull_ctx_ok and bull_struct_ok and bull_fvg and sl_ok_l and loc_ok_l
     ready_short = can_trade and bias_ok_short and bear_ctx_ok and bear_struct_ok and bear_fvg and sl_ok_s and loc_ok_s
 
-    watch_long = can_trade and ((aligned_bull and warn_l_now) or (USE_M2_FRESH_EXCEPTION and h4_bull and warn_l_fresh_now)) and pos_now <= 0.50
-    watch_short = can_trade and ((aligned_bear and warn_s_now) or (USE_M2_FRESH_EXCEPTION and (not h4_bull) and warn_s_fresh_now)) and pos_now >= 0.50
+    watch_long = can_trade and aligned_bull and warn_l_now and pos_now <= 0.50
+    watch_short = can_trade and aligned_bear and warn_s_now and pos_now >= 0.50
 
     status = "💤 CLOSED" if stale else (off_label if not session_ok else "💤 WAIT")
     alert = ""
@@ -478,20 +457,21 @@ def analyze_asset(asset: dict, report_only: bool = False):
     if ready_long:
         tp1, tp2 = e_l + rk_l * 2.0, e_l + rk_l * 3.0
         size_txt = calc_size(asset, e_l, s_l)
-        status = "🔥 LONG (M2)" if is_m2_long else "🔥 LONG"
-        m2_note = " (⚡ M2: 4H Fresh)" if is_m2_long else ""
+        status = "🔥 LONG"
         if ALERT_READY:
             alert = (
                 f"🚀 <b>{asset['name']}</b>\n"
-                f"🟢 <b>Long</b> 🔼{m2_note}\n"
+                f"🟢 <b>Long</b> 🔼\n"
                 f"📍 Entry: <code>{fmt_price(e_l)}</code> (Limit)\n"
+                f"⏱ Expiry: <b>{LIMIT_EXPIRY_HOURS}h ({LIMIT_EXPIRY_BARS} bars)</b>\n"
                 f"🔥 Risk: {RISK_PCT}% (${risk_usd}) | Size: <b>{size_txt}</b>\n"
                 f"⛔ Stop-Loss: <code>{fmt_price(s_l)}</code>\n\n"
                 f"<b>TARGETS:</b>\n"
                 f"🎯 TP1 (2R): <code>{fmt_price(tp1)}</code>\n"
                 f"🎯 TP2 (3R): <code>{fmt_price(tp2)}</code>\n\n"
-                f"📊 <b>DETAILS (15M Sniper):</b>\n"
-                f"• Bias: 4H{b4} 1H{b1}{m2_note} | Discount ({pos_l}%)\n"
+                f"📊 <b>DETAILS (15M Sniper STD):</b>\n"
+                f"• Bias: 4H{b4} 1H{b1} | Discount ({pos_l}%)\n"
+                f"• Cancel: بعد از {LIMIT_EXPIRY_HOURS} ساعت یا تاچ TP1 قبل از ورود\n"
                 f"• Asia: <code>{fmt_price(asia_h)}</code> / <code>{fmt_price(asia_l)}</code>\n"
                 f"• PDH/L: <code>{fmt_price(pdh)}</code> / <code>{fmt_price(pdl)}</code>\n"
                 f"• 4H Sup: {sup_str}\n"
@@ -500,48 +480,45 @@ def analyze_asset(asset: dict, report_only: bool = False):
     elif ready_short:
         tp1, tp2 = e_s - rk_s * 2.0, e_s - rk_s * 3.0
         size_txt = calc_size(asset, e_s, s_s)
-        status = "🔥 SHORT (M2)" if is_m2_short else "🔥 SHORT"
-        m2_note = " (⚡ M2: 4H Fresh)" if is_m2_short else ""
+        status = "🔥 SHORT"
         if ALERT_READY:
             alert = (
                 f"🚀 <b>{asset['name']}</b>\n"
-                f"🔴 <b>Short</b> 🔽{m2_note}\n"
+                f"🔴 <b>Short</b> 🔽\n"
                 f"📍 Entry: <code>{fmt_price(e_s)}</code> (Limit)\n"
+                f"⏱ Expiry: <b>{LIMIT_EXPIRY_HOURS}h ({LIMIT_EXPIRY_BARS} bars)</b>\n"
                 f"🔥 Risk: {RISK_PCT}% (${risk_usd}) | Size: <b>{size_txt}</b>\n"
                 f"⛔ Stop-Loss: <code>{fmt_price(s_s)}</code>\n\n"
                 f"<b>TARGETS:</b>\n"
                 f"🎯 TP1 (2R): <code>{fmt_price(tp1)}</code>\n"
                 f"🎯 TP2 (3R): <code>{fmt_price(tp2)}</code>\n\n"
-                f"📊 <b>DETAILS (15M Sniper):</b>\n"
-                f"• Bias: 4H{b4} 1H{b1}{m2_note} | Premium ({pos_s}%)\n"
+                f"📊 <b>DETAILS (15M Sniper STD):</b>\n"
+                f"• Bias: 4H{b4} 1H{b1} | Premium ({pos_s}%)\n"
+                f"• Cancel: بعد از {LIMIT_EXPIRY_HOURS} ساعت یا تاچ TP1 قبل از ورود\n"
                 f"• Asia: <code>{fmt_price(asia_h)}</code> / <code>{fmt_price(asia_l)}</code>\n"
                 f"• PDH/L: <code>{fmt_price(pdh)}</code> / <code>{fmt_price(pdl)}</code>\n"
                 f"• 4H Sup: {sup_str}\n"
                 f"• 4H Dem: {dem_str}"
             )
     elif watch_long:
-        m2_w = not aligned_bull
-        status = "👀 LONG (M2)" if m2_w else "👀 LONG"
-        m2_note = " (⚡ M2: 4H Fresh)" if m2_w else ""
+        status = "👀 LONG"
         if ALERT_WARN:
             alert = (
                 f"👀 <b>{asset['name']}</b> (کمین‌گاه)\n"
-                f"🟢 <b>Watch Long</b> 🔼{m2_note}\n"
+                f"🟢 <b>Watch Long</b> 🔼\n"
                 f"📍 Price: <code>{fmt_price(price_now)}</code>\n"
-                f"📊 4H{b4} 1H{b1}{m2_note} | {loc_label}\n"
+                f"📊 4H{b4} 1H{b1} | {loc_label}\n"
                 f"• Asia: {fmt_price(asia_h)} / {fmt_price(asia_l)}\n"
                 f"• PDH/L: {fmt_price(pdh)} / {fmt_price(pdl)}"
             )
     elif watch_short:
-        m2_w = not aligned_bear
-        status = "👀 SHORT (M2)" if m2_w else "👀 SHORT"
-        m2_note = " (⚡ M2: 4H Fresh)" if m2_w else ""
+        status = "👀 SHORT"
         if ALERT_WARN:
             alert = (
                 f"👀 <b>{asset['name']}</b> (کمین‌گاه)\n"
-                f"🔴 <b>Watch Short</b> 🔽{m2_note}\n"
+                f"🔴 <b>Watch Short</b> 🔽\n"
                 f"📍 Price: <code>{fmt_price(price_now)}</code>\n"
-                f"📊 4H{b4} 1H{b1}{m2_note} | {loc_label}\n"
+                f"📊 4H{b4} 1H{b1} | {loc_label}\n"
                 f"• Asia: {fmt_price(asia_h)} / {fmt_price(asia_l)}\n"
                 f"• PDH/L: {fmt_price(pdh)} / {fmt_price(pdl)}"
             )
@@ -582,7 +559,7 @@ def format_all_report(results: list) -> str:
     cr_rows = [_fmt_row(r) for r in results if r.get("type") == "crypto"]
 
     return (
-        f"📡 <b>SNIPER RADAR</b>  |  {irst_now_str()}\n"
+        f"📡 <b>SNIPER RADAR (8 Assets | STD)</b>  |  {irst_now_str()}\n"
         f"━━━━━━━━━━━━━━━\n"
         f"🏛 <b>FOREX &amp; GOLD</b>\n\n"
         + "\n\n".join(fx_rows)
@@ -641,7 +618,7 @@ def main():
                 except Exception:
                     send_telegram(f"⚠️ خطا در دریافت دیتای <b>{target['name']}</b>")
             else:
-                send_telegram("❓ ارز درخواستی تو لیست ۹ تایی رادار نیست.")
+                send_telegram("❓ ارز درخواستی تو لیست ۸ تایی رادار نیست.")
         finally:
             delete_telegram(wait_msg_id)
         return

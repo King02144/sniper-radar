@@ -20,7 +20,8 @@ LIMIT_EXPIRY_HOURS = 2           # انقضای سفارش لیمیت: ۲ ساع
 LIMIT_EXPIRY_BARS = 8            # معادل ۸ کندل ۱۵ دقیقه
 
 ACCOUNT_BALANCE = 1000.0         # بالانس حساب ($)
-RISK_PCT = 0.5                   # درصد ریسک هر معامله (0.5% = $5)
+RISK_HALF_PCT = 0.5              # ریسک استاندارد نیم درصد ($5)
+RISK_FULL_PCT = 1.0              # ریسک یک درصد ($10)
 
 ASSETS = [
     {"name": "XAUUSD",  "type": "fx",     "yf": "GC=F"},
@@ -90,6 +91,10 @@ def fmt_price(v) -> str:
     return f"{v:.5f}"
 
 
+def fmt_usd(v: float) -> str:
+    return f"{int(v)}" if float(v).is_integer() else f"{v:.2f}".rstrip("0").rstrip(".")
+
+
 def get_usdjpy_rate() -> float:
     global _USDJPY_CACHE
     if _USDJPY_CACHE and _USDJPY_CACHE > 0:
@@ -111,8 +116,8 @@ def get_usdjpy_rate() -> float:
     return 155.0
 
 
-def calc_size(asset: dict, entry: float, sl: float) -> str:
-    risk_usd = ACCOUNT_BALANCE * (RISK_PCT / 100.0)
+def calc_size(asset: dict, entry: float, sl: float, risk_pct: float) -> str:
+    risk_usd = ACCOUNT_BALANCE * (risk_pct / 100.0)
     rk = abs(entry - sl)
     if rk <= 0 or entry <= 0:
         return "—"
@@ -124,18 +129,22 @@ def calc_size(asset: dict, entry: float, sl: float) -> str:
         if units >= 1:
             return f"{units:.2f} {coin}"
         return f"{units:.4f} {coin}"
+
     name = asset["name"]
     if name == "XAUUSD":
-        lots = risk_usd / (rk * 100.0)
+        usd_per_lot = rk * 100.0
     elif name in ("USDCAD", "USDJPY"):
-        lots = risk_usd / ((rk / entry) * 100000.0)
+        usd_per_lot = (rk / entry) * 100000.0
     elif name.endswith("JPY"):
         jpy_rate = get_usdjpy_rate()
-        lots = risk_usd / ((rk / jpy_rate) * 100000.0)
+        usd_per_lot = (rk / jpy_rate) * 100000.0
     else:
-        lots = risk_usd / (rk * 100000.0)
+        usd_per_lot = rk * 100000.0
+
+    lots = risk_usd / usd_per_lot
     if lots < 0.01:
-        return "0.01 Lot (min)"
+        min_risk = 0.01 * usd_per_lot
+        return f"0.01 Lot (min ≈ ${min_risk:.1f})"
     return f"{lots:.2f} Lot"
 
 
@@ -439,7 +448,11 @@ def analyze_asset(asset: dict, report_only: bool = False):
 
     sup_str = nearest_zone_str(sup_zones, price_now, True)
     dem_str = nearest_zone_str(dem_zones, price_now, False)
-    risk_usd = int(round(ACCOUNT_BALANCE * (RISK_PCT / 100.0)))
+
+    bal_txt = fmt_usd(ACCOUNT_BALANCE)
+    risk_half_usd = fmt_usd(ACCOUNT_BALANCE * (RISK_HALF_PCT / 100.0))
+    risk_full_usd = fmt_usd(ACCOUNT_BALANCE * (RISK_FULL_PCT / 100.0))
+    exp_ir = (close_ts + pd.Timedelta(hours=LIMIT_EXPIRY_HOURS) + pd.Timedelta(hours=3, minutes=30)).strftime("%H:%M IRST")
 
     loc_ok_l = (e_l <= rng_mid) and ((rng_hi - e_l) >= 0.8 * atr[i])
     loc_ok_s = (e_s >= rng_mid) and ((e_s - rng_lo) >= 0.8 * atr[i])
@@ -456,22 +469,26 @@ def analyze_asset(asset: dict, report_only: bool = False):
 
     if ready_long:
         tp1, tp2 = e_l + rk_l * 2.0, e_l + rk_l * 3.0
-        size_txt = calc_size(asset, e_l, s_l)
+        size_half = calc_size(asset, e_l, s_l, RISK_HALF_PCT)
+        size_full = calc_size(asset, e_l, s_l, RISK_FULL_PCT)
+        sl_atr = rk_l / atr[i]
         status = "🔥 LONG"
         if ALERT_READY:
             alert = (
                 f"🚀 <b>{asset['name']}</b>\n"
                 f"🟢 <b>Long</b> 🔼\n"
                 f"📍 Entry: <code>{fmt_price(e_l)}</code> (Limit)\n"
-                f"⏱ Expiry: <b>{LIMIT_EXPIRY_HOURS}h ({LIMIT_EXPIRY_BARS} bars)</b>\n"
-                f"🔥 Risk: {RISK_PCT}% (${risk_usd}) | Size: <b>{size_txt}</b>\n"
-                f"⛔ Stop-Loss: <code>{fmt_price(s_l)}</code>\n\n"
+                f"⛔ Stop-Loss: <code>{fmt_price(s_l)}</code> ({sl_atr:.1f} ATR)\n"
+                f"⏱ Expiry: <b>{LIMIT_EXPIRY_HOURS}h (تا {exp_ir})</b>\n\n"
+                f"💰 <b>SIZE (Balance ${bal_txt}):</b>\n"
+                f"• {RISK_HALF_PCT:g}% (${risk_half_usd}) ➔ <b>{size_half}</b>\n"
+                f"• {RISK_FULL_PCT:g}% (${risk_full_usd}) ➔ <b>{size_full}</b>\n\n"
                 f"<b>TARGETS:</b>\n"
                 f"🎯 TP1 (2R): <code>{fmt_price(tp1)}</code>\n"
                 f"🎯 TP2 (3R): <code>{fmt_price(tp2)}</code>\n\n"
                 f"📊 <b>DETAILS (15M Sniper STD):</b>\n"
                 f"• Bias: 4H{b4} 1H{b1} | Discount ({pos_l}%)\n"
-                f"• Cancel: بعد از {LIMIT_EXPIRY_HOURS} ساعت یا تاچ TP1 قبل از ورود\n"
+                f"• Cancel: تا <code>{exp_ir}</code> یا تاچ TP1 قبل از ورود\n"
                 f"• Asia: <code>{fmt_price(asia_h)}</code> / <code>{fmt_price(asia_l)}</code>\n"
                 f"• PDH/L: <code>{fmt_price(pdh)}</code> / <code>{fmt_price(pdl)}</code>\n"
                 f"• 4H Sup: {sup_str}\n"
@@ -479,22 +496,26 @@ def analyze_asset(asset: dict, report_only: bool = False):
             )
     elif ready_short:
         tp1, tp2 = e_s - rk_s * 2.0, e_s - rk_s * 3.0
-        size_txt = calc_size(asset, e_s, s_s)
+        size_half = calc_size(asset, e_s, s_s, RISK_HALF_PCT)
+        size_full = calc_size(asset, e_s, s_s, RISK_FULL_PCT)
+        sl_atr = rk_s / atr[i]
         status = "🔥 SHORT"
         if ALERT_READY:
             alert = (
                 f"🚀 <b>{asset['name']}</b>\n"
                 f"🔴 <b>Short</b> 🔽\n"
                 f"📍 Entry: <code>{fmt_price(e_s)}</code> (Limit)\n"
-                f"⏱ Expiry: <b>{LIMIT_EXPIRY_HOURS}h ({LIMIT_EXPIRY_BARS} bars)</b>\n"
-                f"🔥 Risk: {RISK_PCT}% (${risk_usd}) | Size: <b>{size_txt}</b>\n"
-                f"⛔ Stop-Loss: <code>{fmt_price(s_s)}</code>\n\n"
+                f"⛔ Stop-Loss: <code>{fmt_price(s_s)}</code> ({sl_atr:.1f} ATR)\n"
+                f"⏱ Expiry: <b>{LIMIT_EXPIRY_HOURS}h (تا {exp_ir})</b>\n\n"
+                f"💰 <b>SIZE (Balance ${bal_txt}):</b>\n"
+                f"• {RISK_HALF_PCT:g}% (${risk_half_usd}) ➔ <b>{size_half}</b>\n"
+                f"• {RISK_FULL_PCT:g}% (${risk_full_usd}) ➔ <b>{size_full}</b>\n\n"
                 f"<b>TARGETS:</b>\n"
                 f"🎯 TP1 (2R): <code>{fmt_price(tp1)}</code>\n"
                 f"🎯 TP2 (3R): <code>{fmt_price(tp2)}</code>\n\n"
                 f"📊 <b>DETAILS (15M Sniper STD):</b>\n"
                 f"• Bias: 4H{b4} 1H{b1} | Premium ({pos_s}%)\n"
-                f"• Cancel: بعد از {LIMIT_EXPIRY_HOURS} ساعت یا تاچ TP1 قبل از ورود\n"
+                f"• Cancel: تا <code>{exp_ir}</code> یا تاچ TP1 قبل از ورود\n"
                 f"• Asia: <code>{fmt_price(asia_h)}</code> / <code>{fmt_price(asia_l)}</code>\n"
                 f"• PDH/L: <code>{fmt_price(pdh)}</code> / <code>{fmt_price(pdl)}</code>\n"
                 f"• 4H Sup: {sup_str}\n"
@@ -590,7 +611,7 @@ def format_single_report(r: dict) -> str:
         f"• 4H Dem: {inf['dem']}"
     )
     if r["alert"]:
-        msg += f"\n\n━━━━━━━━━━━━━━━\n{r['alert']}\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.5 چک کن!"
+        msg += f"\n\n━━━━━━━━━━━━━━━\n{r['alert']}\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V4.1 چک کن!"
     return msg
 
 
@@ -644,7 +665,7 @@ def main():
 
     if alerts:
         msg = "\n\n━━━━━━━━━━━━━━━\n\n".join(alerts)
-        msg += "\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V3.5 چک کن!"
+        msg += "\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V4.1 چک کن!"
         send_telegram(msg)
     if FORCE_REPORT:
         send_telegram(format_all_report(results))

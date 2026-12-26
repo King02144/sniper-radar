@@ -16,29 +16,32 @@ USE_SESSION_LOCK = True          # فقط ۱۱:۰۰ تا ۲۲:۰۰ ایران (�
 BLOCK_FRIDAY = True              # جمعه‌ها ترید جدید ممنوع (فقط دوشنبه تا پنج‌شنبه)
 BLOCK_WEEKEND = True             # سکوت کامل شنبه و یکشنبه (قانون SGB)
 
-LIMIT_EXPIRY_HOURS = 2           # انقضای سفارش لیمیت: ۲ ساعت
-LIMIT_EXPIRY_BARS = 8            # معادل ۸ کندل ۱۵ دقیقه
+# قفل حداقل استاپ روی تایم ۵ دقیقه برای جلوگیری از خوردن استاپ با اسپرد .x
+MIN_SL_XAU = 2.0                 # حداقل ۲ دلار روی طلا
+MIN_SL_FX = 0.0007               # حداقل ۷ پیپ روی یورو و پوند
+MIN_SL_JPY = 0.07                # حداقل ۷ پیپ روی جفت‌های ین
+MIN_SL_BTC = 50.0                # حداقل ۵۰ دلار روی بیت‌کوین
 
 ACCOUNT_BALANCE = 1000.0         # بالانس حساب ($)
 RISK_HALF_PCT = 0.5              # ریسک استاندارد نیم درصد ($5)
 RISK_FULL_PCT = 1.0              # ریسک یک درصد ($10)
 
+# واچ‌لیست قفل‌شده‌ی ۷تایی (V4.2 5M Auto: fast=True ➔ STD | fast=False ➔ SYNC)
 ASSETS = [
-    {"name": "XAUUSD",  "type": "fx",     "yf": "GC=F"},
-    {"name": "EURUSD",  "type": "fx",     "yf": "EURUSD=X"},
-    {"name": "GBPUSD",  "type": "fx",     "yf": "GBPUSD=X"},
-    {"name": "USDCAD",  "type": "fx",     "yf": "USDCAD=X"},
-    {"name": "USDJPY",  "type": "fx",     "yf": "USDJPY=X"},
-    {"name": "GBPJPY",  "type": "fx",     "yf": "GBPJPY=X"},
-    {"name": "EURJPY",  "type": "fx",     "yf": "EURJPY=X"},
-    {"name": "BTCUSDT", "type": "crypto", "binance": "BTCUSDT", "yf": "BTC-USD"},
+    {"name": "XAUUSD",  "type": "fx",     "fast": True,  "yf": "GC=F"},
+    {"name": "EURUSD",  "type": "fx",     "fast": False, "yf": "EURUSD=X"},
+    {"name": "GBPUSD",  "type": "fx",     "fast": False, "yf": "GBPUSD=X"},
+    {"name": "USDJPY",  "type": "fx",     "fast": False, "yf": "USDJPY=X"},
+    {"name": "GBPJPY",  "type": "fx",     "fast": False, "yf": "GBPJPY=X"},
+    {"name": "EURJPY",  "type": "fx",     "fast": False, "yf": "EURJPY=X"},
+    {"name": "BTCUSDT", "type": "crypto", "fast": True,  "binance": "BTCUSDT", "yf": "BTC-USD"},
 ]
 
 KEYBOARD = {
     "keyboard": [
-        ["📡 آمار کل ۸ بازار"],
-        ["🥇 طلا", "💶 یورو", "💷 پوند", "🍁 کانادا"],
-        ["💴 ین", "🇬🇧 پوندین", "🇪🇺 یوروین", "₿ بیت"],
+        ["📡 آمار کل ۷ بازار"],
+        ["🥇 طلا", "💶 یورو", "💷 پوند", "₿ بیت"],
+        ["💴 ین", "🇬🇧 پوندین", "🇪🇺 یوروین"],
     ],
     "resize_keyboard": True,
     "is_persistent": False,
@@ -95,12 +98,34 @@ def fmt_usd(v: float) -> str:
     return f"{int(v)}" if float(v).is_integer() else f"{v:.2f}".rstrip("0").rstrip(".")
 
 
+def min_sl_distance(asset: dict) -> float:
+    name = asset["name"]
+    if asset["type"] == "crypto":
+        return MIN_SL_BTC
+    if name == "XAUUSD":
+        return MIN_SL_XAU
+    if name.endswith("JPY"):
+        return MIN_SL_JPY
+    return MIN_SL_FX
+
+
+def fmt_sl_dist(asset: dict, rk: float) -> str:
+    name = asset["name"]
+    if asset["type"] == "crypto":
+        return f"${rk:.0f}"
+    if name == "XAUUSD":
+        return f"${rk:.2f}"
+    if name.endswith("JPY"):
+        return f"{rk * 100:.1f}p"
+    return f"{rk * 10000:.1f}p"
+
+
 def get_usdjpy_rate() -> float:
     global _USDJPY_CACHE
     if _USDJPY_CACHE and _USDJPY_CACHE > 0:
         return _USDJPY_CACHE
     try:
-        df = fetch_biquote("USDJPY", "15m", 5)
+        df = fetch_biquote("USDJPY", "5m", 5)
         if not df.empty:
             _USDJPY_CACHE = float(df["Close"].iloc[-1])
             return _USDJPY_CACHE
@@ -133,7 +158,7 @@ def calc_size(asset: dict, entry: float, sl: float, risk_pct: float) -> str:
     name = asset["name"]
     if name == "XAUUSD":
         usd_per_lot = rk * 100.0
-    elif name in ("USDCAD", "USDJPY"):
+    elif name == "USDJPY":
         usd_per_lot = (rk / entry) * 100000.0
     elif name.endswith("JPY"):
         jpy_rate = get_usdjpy_rate()
@@ -148,7 +173,7 @@ def calc_size(asset: dict, entry: float, sl: float, risk_pct: float) -> str:
     return f"{lots:.2f} Lot"
 
 
-def fetch_binance(symbol: str, interval: str, limit: int = 400) -> pd.DataFrame:
+def fetch_binance(symbol: str, interval: str, limit: int = 800) -> pd.DataFrame:
     url = "https://data-api.binance.vision/api/v3/klines"
     r = requests.get(url, params={"symbol": symbol, "interval": interval, "limit": limit}, timeout=15)
     r.raise_for_status()
@@ -161,7 +186,7 @@ def fetch_binance(symbol: str, interval: str, limit: int = 400) -> pd.DataFrame:
     return df.set_index("Time")[["Open", "High", "Low", "Close"]].astype(float)
 
 
-def fetch_biquote(symbol: str, interval: str, limit: int = 400) -> pd.DataFrame:
+def fetch_biquote(symbol: str, interval: str, limit: int = 500) -> pd.DataFrame:
     url = f"https://biquote.io/api/{symbol}/ohlc"
     r = requests.get(url, params={"interval": interval, "limit": limit}, timeout=15)
     r.raise_for_status()
@@ -201,38 +226,45 @@ def fetch_yf(ticker: str, period: str, interval: str) -> pd.DataFrame:
 def get_data(asset: dict):
     if asset["type"] == "crypto" and "binance" in asset:
         try:
-            df15 = fetch_binance(asset["binance"], "15m", 300)
+            df5 = fetch_binance(asset["binance"], "5m", 800)
             df1h = fetch_binance(asset["binance"], "1h", 400)
-            if len(df15) >= 100 and len(df1h) >= 200:
+            if len(df5) >= 350 and len(df1h) >= 200:
                 df4h = df1h.resample("4h").agg({
                     "Open": "first", "High": "max", "Low": "min", "Close": "last"
                 }).dropna()
-                return df15, df1h, df4h
+                return df5, df1h, df4h
         except Exception:
             pass
 
     if asset["type"] == "fx":
         try:
-            df15 = fetch_biquote(asset["name"], "15m", 400)
+            df5 = pd.DataFrame()
+            for lim in (750, 500):
+                try:
+                    df5 = fetch_biquote(asset["name"], "5m", lim)
+                    if len(df5) >= 350:
+                        break
+                except Exception:
+                    continue
             df1h = fetch_biquote(asset["name"], "1h", 500)
             df4h = fetch_biquote(asset["name"], "4h", 250)
             if len(df4h) < 60 and len(df1h) >= 240:
                 df4h = df1h.resample("4h").agg({
                     "Open": "first", "High": "max", "Low": "min", "Close": "last"
                 }).dropna()
-            if len(df15) >= 100 and len(df1h) >= 100 and len(df4h) >= 55:
-                return df15, df1h, df4h
+            if len(df5) >= 350 and len(df1h) >= 100 and len(df4h) >= 55:
+                return df5, df1h, df4h
         except Exception:
             pass
 
-    df15 = fetch_yf(asset["yf"], period="10d", interval="15m")
+    df5 = fetch_yf(asset["yf"], period="7d", interval="5m")
     df1h = fetch_yf(asset["yf"], period="60d", interval="1h")
-    if df15.empty or df1h.empty:
+    if df5.empty or df1h.empty:
         return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
     df4h = df1h.resample("4h").agg({
         "Open": "first", "High": "max", "Low": "min", "Close": "last"
     }).dropna()
-    return df15, df1h, df4h
+    return df5, df1h, df4h
 
 
 def calc_atr(df: pd.DataFrame, length: int = 14) -> pd.Series:
@@ -295,7 +327,8 @@ def get_4h_zones(df4h: pd.DataFrame):
         if len(zones) > 25:
             zones = zones[-25:]
 
-    return [[z[0], z[1], z[2], z[3]] for z in zones if z[3] <= 1]
+    # تمام زون‌های فعال (تا ۲ تاچ؛ مطابق V4.2)
+    return [[z[0], z[1], z[2], z[3]] for z in zones]
 
 
 def nearest_zone_str(zones, price: float, is_sup: bool) -> str:
@@ -307,11 +340,32 @@ def nearest_zone_str(zones, price: float, is_sup: bool) -> str:
     return f"{fmt_price(z[2])}-{fmt_price(z[1])} ({tag})"
 
 
+def in_opp_wall(is_long: bool, ep: float, sup_zones: list, dem_zones: list) -> bool:
+    opp = sup_zones if is_long else dem_zones
+    return any(z[2] <= ep <= z[1] for z in opp)
+
+
+def has_opp_wall(is_long: bool, ep: float, rk: float, sup_zones: list, dem_zones: list) -> bool:
+    min_clean = rk * 1.5
+    if is_long:
+        return any(z[2] > ep and (z[2] - ep) < min_clean for z in sup_zones)
+    return any(z[1] < ep and (ep - z[1]) < min_clean for z in dem_zones)
+
+
 def analyze_asset(asset: dict, report_only: bool = False):
     global _USDJPY_CACHE
-    df15, df1h, df4h = get_data(asset)
-    if len(df15) < 80 or len(df1h) < 60 or len(df4h) < 55:
+    df5, df1h, df4h = get_data(asset)
+    if len(df5) < 120 or len(df1h) < 60 or len(df4h) < 55:
         return {"name": asset["name"], "type": asset["type"], "bias": "—", "status": "⚠️ NO DATA", "alert": "", "info": None}
+
+    # تنظیمات خودکار V4.2 5M Auto
+    is_fast = bool(asset.get("fast", False))
+    mode_tag = "STD" if is_fast else "SYNC"
+    ctx_bars = 24 if is_fast else 72       # 2h (Fast) vs 6h (Forex)
+    struct_bars = 12 if is_fast else 36    # 1h (Fast) vs 3h (Forex)
+    tol_bars = 2 if is_fast else 6
+    expiry_mins = 40 if is_fast else 120   # 8 bars (40m) vs 24 bars (2h)
+    expiry_txt = "40m (8 کندل 5M)" if is_fast else "2h (24 کندل 5M)"
 
     ema1h = df1h["Close"].ewm(span=50, adjust=False).mean()
     ema4h = df4h["Close"].ewm(span=50, adjust=False).mean()
@@ -323,10 +377,10 @@ def analyze_asset(asset: dict, report_only: bool = False):
     b1 = "🟢" if h1_bull else "🔴"
     bias_txt = b4 + b1
 
-    df = df15.iloc[:-1].copy()
+    df = df5.iloc[:-1].copy()
     last_ts = df.index[-1]
     stale = (datetime.now(timezone.utc) - last_ts).total_seconds() > 3600
-    close_ts = last_ts + pd.Timedelta(minutes=15)
+    close_ts = last_ts + pd.Timedelta(minutes=5)
     session_ok, off_label = get_session_status(close_ts)
 
     if asset["name"] == "USDJPY" and not df.empty:
@@ -339,21 +393,24 @@ def analyze_asset(asset: dict, report_only: bool = False):
             return {"name": asset["name"], "type": asset["type"], "bias": bias_txt, "status": off_label, "alert": "", "info": None}
 
     zones_4h = get_4h_zones(df4h)
-    dem_zones = [z for z in zones_4h if not z[0]]
-    sup_zones = [z for z in zones_4h if z[0]]
+    all_dem_zones = [z for z in zones_4h if not z[0]]
+    all_sup_zones = [z for z in zones_4h if z[0]]
+    # برخورد به زون 4H برای POI فقط برای زون‌های تازه یا 1x (مطابق V4.2)
+    poi_dem_zones = [z for z in all_dem_zones if z[3] <= 1]
+    poi_sup_zones = [z for z in all_sup_zones if z[3] <= 1]
 
     atr = calc_atr(df, 14).values
     highs, lows, closes = df["High"].values, df["Low"].values, df["Close"].values
     times = df.index
     n = len(df)
 
-    # انتخاب آخرین روز معاملاتیِ کامل (عبور از چند کندلِ یکشنبه‌شب در دوشنبه‌ها)
+    # انتخاب آخرین روز معاملاتیِ کامل (حداقل ۶۰ کندل ۵م = ۵ ساعت، برای رد کردن یکشنبه‌شب)
     days = times.floor("D")
     u_days = days.unique()
     pdh = pdl = np.nan
     for d in reversed(u_days[:-1]):
         cand = df[days == d]
-        if len(cand) >= 20:
+        if len(cand) >= 60:
             pdh, pdl = float(cand["High"].max()), float(cand["Low"].min())
             break
 
@@ -366,8 +423,8 @@ def analyze_asset(asset: dict, report_only: bool = False):
     last_h = last_l = np.nan
     h_brk = l_brk = False
     s_dir = 0
-    last_bull_brk = last_bear_brk = -999
-    last_bull_poi = last_bear_poi = -999
+    last_bull_brk = last_bear_brk = -9999
+    last_bull_poi = last_bear_poi = -9999
     warn_l_now = warn_s_now = False
 
     for i in range(25, n):
@@ -386,8 +443,8 @@ def analyze_asset(asset: dict, report_only: bool = False):
         in_asia = 0 <= times[i].hour < 7
         lo24, hi24 = np.min(lows[i - 24: i]), np.max(highs[i - 24: i])
 
-        hit_dem = any(lows[i] <= z[1] and highs[i] >= z[2] for z in dem_zones)
-        hit_sup = any(highs[i] >= z[2] and lows[i] <= z[1] for z in sup_zones)
+        hit_dem = any(lows[i] <= z[1] and highs[i] >= z[2] for z in poi_dem_zones)
+        hit_sup = any(highs[i] >= z[2] and lows[i] <= z[1] for z in poi_sup_zones)
 
         hit_pdl = (not np.isnan(pdl)) and lows[i] <= pdl and closes[i] >= pdl - 0.5 * atr[i]
         hit_pdh = (not np.isnan(pdh)) and highs[i] >= pdh and closes[i] <= pdh + 0.5 * atr[i]
@@ -406,33 +463,35 @@ def analyze_asset(asset: dict, report_only: bool = False):
             warn_s_now = hit_sup or hit_pdh or hit_ash
 
     i = n - 1
-    bull_ctx_ok = (i - last_bull_poi) <= 24
-    bear_ctx_ok = (i - last_bear_poi) <= 24
+    bull_ctx_ok = (i - last_bull_poi) <= ctx_bars
+    bear_ctx_ok = (i - last_bear_poi) <= ctx_bars
 
     # فقط ستاپ خالص STD (هم‌جهت بودن کامل 4H و 1H)
     bias_ok_long = aligned_bull
     bias_ok_short = aligned_bear
 
-    bull_struct_ok = (s_dir == 1) and ((i - last_bull_brk) <= 12) and (last_bull_brk >= last_bull_poi - 2)
-    bear_struct_ok = (s_dir == -1) and ((i - last_bear_brk) <= 12) and (last_bear_brk >= last_bear_poi - 2)
+    bull_struct_ok = (s_dir == 1) and ((i - last_bull_brk) <= struct_bars) and (last_bull_brk >= last_bull_poi - tol_bars)
+    bear_struct_ok = (s_dir == -1) and ((i - last_bear_brk) <= struct_bars) and (last_bear_brk >= last_bear_poi - tol_bars)
 
     bull_fvg = lows[i] > highs[i - 2] and (lows[i] - highs[i - 2]) > 0.3 * atr[i]
     bear_fvg = highs[i] < lows[i - 2] and (lows[i - 2] - highs[i]) > 0.3 * atr[i]
 
     lo8, hi8 = float(np.min(lows[i - 7: i + 1])), float(np.max(highs[i - 7: i + 1]))
+    min_sl = min_sl_distance(asset)
 
     e_l = float(lows[i])
     s_l = min(lo8, float(highs[i - 2])) - 0.15 * atr[i]
     rk_l = e_l - s_l
-    sl_ok_l = (0.25 * atr[i]) < rk_l <= (3.5 * atr[i])
+    sl_ok_l = (0.25 * atr[i]) < rk_l <= (3.5 * atr[i]) and (rk_l >= min_sl)
 
     e_s = float(highs[i])
     s_s = max(hi8, float(lows[i - 2])) + 0.15 * atr[i]
     rk_s = s_s - e_s
-    sl_ok_s = (0.25 * atr[i]) < rk_s <= (3.5 * atr[i])
+    sl_ok_s = (0.25 * atr[i]) < rk_s <= (3.5 * atr[i]) and (rk_s >= min_sl)
 
-    lo_win = float(np.min(lows[max(0, i - 95): i + 1]))
-    hi_win = float(np.max(highs[max(0, i - 95): i + 1]))
+    # رنج ۲۴ ساعته روی تایم ۵ دقیقه = ۲۸۸ کندل
+    lo_win = float(np.min(lows[max(0, i - 287): i + 1]))
+    hi_win = float(np.max(highs[max(0, i - 287): i + 1]))
     rng_hi = max(x for x in [hi_win, pdh, asia_h] if not np.isnan(x))
     rng_lo = min(x for x in [lo_win, pdl, asia_l] if not np.isnan(x))
     rng_span = max(rng_hi - rng_lo, 1e-9)
@@ -446,20 +505,24 @@ def analyze_asset(asset: dict, report_only: bool = False):
     loc_label = f"Premium ({pos_pct}%)" if pos_pct >= 50 else f"Discount ({pos_pct}%)"
     loc_short = f"Prem {pos_pct}%" if pos_pct >= 50 else f"Disc {pos_pct}%"
 
-    sup_str = nearest_zone_str(sup_zones, price_now, True)
-    dem_str = nearest_zone_str(dem_zones, price_now, False)
+    sup_str = nearest_zone_str(all_sup_zones, price_now, True)
+    dem_str = nearest_zone_str(all_dem_zones, price_now, False)
 
     bal_txt = fmt_usd(ACCOUNT_BALANCE)
     risk_half_usd = fmt_usd(ACCOUNT_BALANCE * (RISK_HALF_PCT / 100.0))
     risk_full_usd = fmt_usd(ACCOUNT_BALANCE * (RISK_FULL_PCT / 100.0))
-    exp_ir = (close_ts + pd.Timedelta(hours=LIMIT_EXPIRY_HOURS) + pd.Timedelta(hours=3, minutes=30)).strftime("%H:%M IRST")
+    exp_ir = (close_ts + pd.Timedelta(minutes=expiry_mins) + pd.Timedelta(hours=3, minutes=30)).strftime("%H:%M IRST")
 
     loc_ok_l = (e_l <= rng_mid) and ((rng_hi - e_l) >= 0.8 * atr[i])
     loc_ok_s = (e_s >= rng_mid) and ((e_s - rng_lo) >= 0.8 * atr[i])
 
+    # قفل سخت دیوار مخالف 4H (ورود داخل شکم زون مخالف ممنوع)
+    not_in_wall_l = not in_opp_wall(True, e_l, all_sup_zones, all_dem_zones)
+    not_in_wall_s = not in_opp_wall(False, e_s, all_sup_zones, all_dem_zones)
+
     can_trade = (not stale) and session_ok
-    ready_long = can_trade and bias_ok_long and bull_ctx_ok and bull_struct_ok and bull_fvg and sl_ok_l and loc_ok_l
-    ready_short = can_trade and bias_ok_short and bear_ctx_ok and bear_struct_ok and bear_fvg and sl_ok_s and loc_ok_s
+    ready_long = can_trade and bias_ok_long and bull_ctx_ok and bull_struct_ok and bull_fvg and sl_ok_l and loc_ok_l and not_in_wall_l
+    ready_short = can_trade and bias_ok_short and bear_ctx_ok and bear_struct_ok and bear_fvg and sl_ok_s and loc_ok_s and not_in_wall_s
 
     watch_long = can_trade and aligned_bull and warn_l_now and pos_now <= 0.50
     watch_short = can_trade and aligned_bear and warn_s_now and pos_now >= 0.50
@@ -472,21 +535,24 @@ def analyze_asset(asset: dict, report_only: bool = False):
         size_half = calc_size(asset, e_l, s_l, RISK_HALF_PCT)
         size_full = calc_size(asset, e_l, s_l, RISK_FULL_PCT)
         sl_atr = rk_l / atr[i]
-        status = "🔥 LONG"
+        sl_dist = fmt_sl_dist(asset, rk_l)
+        wall_flag = has_opp_wall(True, e_l, rk_l, all_sup_zones, all_dem_zones)
+        wall_tag = " 🧱" if wall_flag else ""
+        status = f"🔥 LONG{wall_tag}"
         if ALERT_READY:
             alert = (
-                f"🚀 <b>{asset['name']}</b>\n"
+                f"🚀 <b>{asset['name']}</b> [{mode_tag}]{wall_tag}\n"
                 f"🟢 <b>Long</b> 🔼\n"
                 f"📍 Entry: <code>{fmt_price(e_l)}</code> (Limit)\n"
-                f"⛔ Stop-Loss: <code>{fmt_price(s_l)}</code> ({sl_atr:.1f} ATR)\n"
-                f"⏱ Expiry: <b>{LIMIT_EXPIRY_HOURS}h (تا {exp_ir})</b>\n\n"
+                f"⛔ Stop-Loss: <code>{fmt_price(s_l)}</code> ({sl_dist} • {sl_atr:.1f} ATR)\n"
+                f"⏱ Expiry: <b>{expiry_txt} — تا {exp_ir}</b>\n\n"
                 f"💰 <b>SIZE (Balance ${bal_txt}):</b>\n"
                 f"• {RISK_HALF_PCT:g}% (${risk_half_usd}) ➔ <b>{size_half}</b>\n"
                 f"• {RISK_FULL_PCT:g}% (${risk_full_usd}) ➔ <b>{size_full}</b>\n\n"
                 f"<b>TARGETS:</b>\n"
-                f"🎯 TP1 (2R): <code>{fmt_price(tp1)}</code>\n"
+                f"🎯 TP1 (2R): <code>{fmt_price(tp1)}</code>{wall_tag}\n"
                 f"🎯 TP2 (3R): <code>{fmt_price(tp2)}</code>\n\n"
-                f"📊 <b>DETAILS (15M Sniper STD):</b>\n"
+                f"📊 <b>DETAILS (5M Sniper V4.2 {mode_tag}):</b>\n"
                 f"• Bias: 4H{b4} 1H{b1} | Discount ({pos_l}%)\n"
                 f"• Cancel: تا <code>{exp_ir}</code> یا تاچ TP1 قبل از ورود\n"
                 f"• Asia: <code>{fmt_price(asia_h)}</code> / <code>{fmt_price(asia_l)}</code>\n"
@@ -499,21 +565,24 @@ def analyze_asset(asset: dict, report_only: bool = False):
         size_half = calc_size(asset, e_s, s_s, RISK_HALF_PCT)
         size_full = calc_size(asset, e_s, s_s, RISK_FULL_PCT)
         sl_atr = rk_s / atr[i]
-        status = "🔥 SHORT"
+        sl_dist = fmt_sl_dist(asset, rk_s)
+        wall_flag = has_opp_wall(False, e_s, rk_s, all_sup_zones, all_dem_zones)
+        wall_tag = " 🧱" if wall_flag else ""
+        status = f"🔥 SHORT{wall_tag}"
         if ALERT_READY:
             alert = (
-                f"🚀 <b>{asset['name']}</b>\n"
+                f"🚀 <b>{asset['name']}</b> [{mode_tag}]{wall_tag}\n"
                 f"🔴 <b>Short</b> 🔽\n"
                 f"📍 Entry: <code>{fmt_price(e_s)}</code> (Limit)\n"
-                f"⛔ Stop-Loss: <code>{fmt_price(s_s)}</code> ({sl_atr:.1f} ATR)\n"
-                f"⏱ Expiry: <b>{LIMIT_EXPIRY_HOURS}h (تا {exp_ir})</b>\n\n"
+                f"⛔ Stop-Loss: <code>{fmt_price(s_s)}</code> ({sl_dist} • {sl_atr:.1f} ATR + اسپرد Ask)\n"
+                f"⏱ Expiry: <b>{expiry_txt} — تا {exp_ir}</b>\n\n"
                 f"💰 <b>SIZE (Balance ${bal_txt}):</b>\n"
                 f"• {RISK_HALF_PCT:g}% (${risk_half_usd}) ➔ <b>{size_half}</b>\n"
                 f"• {RISK_FULL_PCT:g}% (${risk_full_usd}) ➔ <b>{size_full}</b>\n\n"
                 f"<b>TARGETS:</b>\n"
-                f"🎯 TP1 (2R): <code>{fmt_price(tp1)}</code>\n"
+                f"🎯 TP1 (2R): <code>{fmt_price(tp1)}</code>{wall_tag}\n"
                 f"🎯 TP2 (3R): <code>{fmt_price(tp2)}</code>\n\n"
-                f"📊 <b>DETAILS (15M Sniper STD):</b>\n"
+                f"📊 <b>DETAILS (5M Sniper V4.2 {mode_tag}):</b>\n"
                 f"• Bias: 4H{b4} 1H{b1} | Premium ({pos_s}%)\n"
                 f"• Cancel: تا <code>{exp_ir}</code> یا تاچ TP1 قبل از ورود\n"
                 f"• Asia: <code>{fmt_price(asia_h)}</code> / <code>{fmt_price(asia_l)}</code>\n"
@@ -525,7 +594,7 @@ def analyze_asset(asset: dict, report_only: bool = False):
         status = "👀 LONG"
         if ALERT_WARN:
             alert = (
-                f"👀 <b>{asset['name']}</b> (کمین‌گاه)\n"
+                f"👀 <b>{asset['name']}</b> [{mode_tag}] (کمین‌گاه)\n"
                 f"🟢 <b>Watch Long</b> 🔼\n"
                 f"📍 Price: <code>{fmt_price(price_now)}</code>\n"
                 f"📊 4H{b4} 1H{b1} | {loc_label}\n"
@@ -536,7 +605,7 @@ def analyze_asset(asset: dict, report_only: bool = False):
         status = "👀 SHORT"
         if ALERT_WARN:
             alert = (
-                f"👀 <b>{asset['name']}</b> (کمین‌گاه)\n"
+                f"👀 <b>{asset['name']}</b> [{mode_tag}] (کمین‌گاه)\n"
                 f"🔴 <b>Watch Short</b> 🔽\n"
                 f"📍 Price: <code>{fmt_price(price_now)}</code>\n"
                 f"📊 4H{b4} 1H{b1} | {loc_label}\n"
@@ -548,6 +617,7 @@ def analyze_asset(asset: dict, report_only: bool = False):
         "price": fmt_price(price_now),
         "b4": b4,
         "b1": b1,
+        "mode": mode_tag,
         "asia": f"{fmt_price(asia_h)} / {fmt_price(asia_l)}",
         "pd": f"{fmt_price(pdh)} / {fmt_price(pdl)}",
         "sup": sup_str,
@@ -570,7 +640,7 @@ def _fmt_row(r: dict) -> str:
     if not inf:
         return f"• <b>{r['name']}</b>  |  {r['bias']}  •  {r['status']}"
     return (
-        f"• <b>{r['name']}</b>  |  <code>{inf['price']}</code>\n"
+        f"• <b>{r['name']}</b> [{inf['mode']}]  |  <code>{inf['price']}</code>\n"
         f"  4H{inf['b4']} 1H{inf['b1']} • {inf['loc_short']} • {r['status']}"
     )
 
@@ -580,7 +650,7 @@ def format_all_report(results: list) -> str:
     cr_rows = [_fmt_row(r) for r in results if r.get("type") == "crypto"]
 
     return (
-        f"📡 <b>SNIPER RADAR (8 Assets | STD)</b>  |  {irst_now_str()}\n"
+        f"📡 <b>SNIPER RADAR (7 Assets | 5M Auto)</b>  |  {irst_now_str()}\n"
         f"━━━━━━━━━━━━━━━\n"
         f"🏛 <b>FOREX &amp; GOLD</b>\n\n"
         + "\n\n".join(fx_rows)
@@ -597,13 +667,13 @@ def format_single_report(r: dict) -> str:
     if not inf:
         return f"⚠️ دیتای <b>{r['name']}</b> الان در دسترس نیست ({r['status']})."
     msg = (
-        f"🔎 <b>{r['name']}</b>  |  {irst_now_str()}\n"
+        f"🔎 <b>{r['name']}</b> [{inf['mode']}]  |  {irst_now_str()}\n"
         f"━━━━━━━━━━━━━━━\n"
         f"💵 Price: <code>{inf['price']}</code>\n"
         f"📊 Bias: 4H{inf['b4']}  1H{inf['b1']}\n"
         f"🚦 Status: <b>{r['status']}</b>\n"
         f"📍 Range: {inf['loc']}\n"
-        f"📏 15M ATR: <code>{inf['atr']}</code>\n\n"
+        f"📏 5M ATR: <code>{inf['atr']}</code>\n\n"
         f"🧭 <b>KEY LEVELS:</b>\n"
         f"• Asia H/L: <code>{inf['asia']}</code>\n"
         f"• PDH / PDL: <code>{inf['pd']}</code>\n"
@@ -611,7 +681,7 @@ def format_single_report(r: dict) -> str:
         f"• 4H Dem: {inf['dem']}"
     )
     if r["alert"]:
-        msg += f"\n\n━━━━━━━━━━━━━━━\n{r['alert']}\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V4.1 چک کن!"
+        msg += f"\n\n━━━━━━━━━━━━━━━\n{r['alert']}\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V4.2 چک کن!"
     return msg
 
 
@@ -639,7 +709,7 @@ def main():
                 except Exception:
                     send_telegram(f"⚠️ خطا در دریافت دیتای <b>{target['name']}</b>")
             else:
-                send_telegram("❓ ارز درخواستی تو لیست ۸ تایی رادار نیست.")
+                send_telegram("❓ ارز درخواستی تو لیست ۷ تایی رادار نیست.")
         finally:
             delete_telegram(wait_msg_id)
         return
@@ -665,7 +735,7 @@ def main():
 
     if alerts:
         msg = "\n\n━━━━━━━━━━━━━━━\n\n".join(alerts)
-        msg += "\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V4.1 چک کن!"
+        msg += "\n\n⚠️ خبر قرمز و دیوار 🧱 رو روی V4.2 چک کن!"
         send_telegram(msg)
     if FORCE_REPORT:
         send_telegram(format_all_report(results))
